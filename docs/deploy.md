@@ -67,6 +67,16 @@ points straight at `*.azurewebsites.net`. With the orange cloud on, renewals fai
 the site breaks when the certificate expires. Don't add Cloudflare caching or page rules: OAuth
 endpoints and `/mcp` must not be cached.
 
+## Other MCP clients (Muse)
+
+Claude's and ChatGPT's OAuth callbacks are built in (ChatGPT's stable one and its
+`https://chatgpt.com/connector/oauth/<id>` fallback). Any other app's callback must be in
+`OAUTH_REDIRECT_URIS`, or its registration gets a 400 and the log shows
+`oauth register rejected` with the address it tried. Meta Muse uses
+`https://agent.meta.ai/api/hatch/oauth/callback`. Meta doesn't publish it; it's the value the
+other MCP servers use. Set it once with `OAUTH_REDIRECT_URIS=... ./infra/setup.sh` (later
+re-runs keep it).
+
 ## Rotating a key
 
 Re-run `setup.sh` with `TOMTOM_API_KEY=...` or `NH_SUBSCRIPTION_KEY=...`; it writes the new

@@ -231,13 +231,21 @@ describe('Other OAuth clients (ChatGPT, Muse)', () => {
   it("registers ChatGPT's callback out of the box, and lookalikes never", async () => {
     const s = setup();
     expect((await register(s.app, [CHATGPT])).status).toBe(201);
+    expect((await register(s.app, ['https://chatgpt.com/connector/oauth/abc_123-X'])).status).toBe(
+      201,
+    );
     for (const uri of [
+      'https://chatgpt.com/connector/oauth/abc/../evil',
+      'https://chatgpt.com/connector/oauth/',
       'https://chatgpt.com.evil.example/connector_platform_oauth_redirect',
       'http://chatgpt.com/connector_platform_oauth_redirect',
       MUSE,
     ]) {
       expect((await register(s.app, [uri])).status, uri).toBe(400);
     }
+    expect(s.lines.some((l) => l.includes('oauth register rejected') && l.includes(MUSE))).toBe(
+      true,
+    );
   });
 
   it('registers an extra callback once it is in OAUTH_REDIRECT_URIS, exactly', async () => {
