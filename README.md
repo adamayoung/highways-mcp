@@ -44,8 +44,9 @@ postcodes.io ── postcode / town -> lat, lon (cached a day)
 | `get_signs`            | "What do the A1 signs say?"                               | 0                     |
 | `get_data_status`      | Feed freshness and TomTom requests used today             | 0                     |
 
-Places are a postcode, outcode, town name or `lat`/`lon`. With no place (or no `from`), tools
-use `HOME_LOCATION`, and answers call it "home". Times without an offset are UK time; `"09:30"`
+Places are a postcode, outcode, town name or `lat`/`lon`. `HOME_LOCATION` is optional: when it's
+set, a call with no place (or no `from`) uses it and answers call it "home"; when it isn't, the
+server instructions tell the assistant to pass the user's location every time. Times without an offset are UK time; `"09:30"`
 means today. Every answer carries its attribution lines and how old each item is.
 
 ## Running locally

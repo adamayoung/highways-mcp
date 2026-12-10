@@ -28,8 +28,8 @@ export const signTools: ToolModule = {
         title: 'Motorway signs',
         description:
           'What the National Highways electronic signs (gantries and roadside message signs) say ' +
-          'right now: "what do the A1 signs say?". Newest messages first. Covers the area around ' +
-          "the server's home location. No TomTom requests.",
+          'right now: "what do the A1 signs say?". Newest messages first. Give a road, a place, or ' +
+          "both (with neither, the server's home location if it has one). No TomTom requests.",
         inputSchema: {
           road: roadInput.optional(),
           direction: directionInput.optional(),

@@ -49,7 +49,8 @@ const EnvSchema = z.object({
   // Soft daily caps on TomTom requests (free tier: 2,500 incidents and 20,000 routes a month).
   TOMTOM_DAILY_INCIDENTS: z.coerce.number().int().min(0).max(2_500).default(60),
   TOMTOM_DAILY_ROUTING: z.coerce.number().int().min(0).max(20_000).default(500),
-  // DVMS box "minLat,minLon,maxLat,maxLon". Unset: about 120 km square around HOME_LOCATION.
+  // DVMS box "minLat,minLon,maxLat,maxLon". Unset: about 120 km square around HOME_LOCATION, or
+  // the whole network (every 10 minutes) without one.
   NH_DVMS_BBOX: z
     .string()
     .trim()

@@ -28,7 +28,7 @@ param customDomain string = ''
 @description('True once infra/custom-domain.sh has bound customDomain with a certificate. Switches PUBLIC_URL and the uptime test to it.')
 param customDomainBound bool = false
 
-@description('Where "near me" and the default start are when a call gives no place: a postcode, town or "lat,lon". Empty: callers must always give a place. Also centres the motorway signs feed.')
+@description('Optional. Where "near me" and the default start are when a call gives no place: a postcode, town or "lat,lon". Empty (the default): the assistant passes the user\'s location on every call, and signs are pulled for the whole network.')
 @secure() // personal: keeps it out of the deployment history
 param homeLocation string = ''
 

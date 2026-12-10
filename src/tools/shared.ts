@@ -18,7 +18,8 @@ export const placeFields = {
     .max(60)
     .optional()
     .describe(
-      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("Peterborough"). Use this or lat/lon.',
+      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("Peterborough"). Use this or ' +
+        "lat/lon. Leave both out only if the server has a home location; otherwise pass the user's location.",
     ),
   lat: z.number().min(49).max(61).optional().describe('Latitude, with lon.'),
   lon: z.number().min(-9).max(2.5).optional().describe('Longitude, with lat.'),
@@ -94,7 +95,7 @@ export async function resolvePlace(
   if (home === undefined) {
     throw new ToolInputError(
       'invalid',
-      `No ${what} given and this server has no home location set. Ask the user for a postcode or town, or send lat and lon.`,
+      `No ${what} given and this server has no home location. Pass the user's location (their home or where they are now) as a postcode, town or lat and lon, and ask them if you don't know it.`,
     );
   }
   const place = await homePlace(context, home);

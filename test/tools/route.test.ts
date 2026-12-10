@@ -141,3 +141,15 @@ describe('route_check', () => {
     expect(text).toMatch(/no driving route/);
   });
 });
+
+describe('route_check without a home location', () => {
+  it('needs a start, and works with one', async () => {
+    const t = await connect({ home: null });
+    const missing = await t.call('route_check', { to: TO });
+    expect(missing.text).toMatch(/No start given and this server has no home location/);
+    expect(t.tomtom.calls).toHaveLength(0);
+    const ok = await t.call('route_check', { from: { postcode: 'Testtown' }, to: TO });
+    expect(ok.isError).toBe(false);
+    expect(ok.data.from).toEqual({ label: 'Testtown, Testshire' });
+  });
+});

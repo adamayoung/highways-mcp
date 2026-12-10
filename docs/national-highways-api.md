@@ -17,19 +17,21 @@ Checked 2026-12-10. Base `https://api.data.nationalhighways.co.uk`.
 
 ## Feeds and schedule (`src/nh/store.ts`)
 
-| Feed                 | Endpoint                                                     | Every  | Window           |
-| -------------------- | ------------------------------------------------------------ | ------ | ---------------- |
-| `closures_unplanned` | `/roads/v2.0/closures?closureType=unplanned`                 | 5 min  | now-6h to now+2h |
-| `speed_unplanned`    | `/sma/v1.0/speedManagedAreas?speedRestrictionType=unplanned` | 5 min  | now-6h to now+2h |
-| `signs`              | `/dvms/v1.0/vms?bBox=minLat,minLon,maxLat,maxLon`            | 3 min  | box around home  |
-| `closures_planned`   | `/roads/v2.0/closures?closureType=planned`                   | 30 min | now to now+14d   |
-| `speed_planned`      | `/sma/v1.0/speedManagedAreas?speedRestrictionType=planned`   | 60 min | now to now+14d   |
+| Feed                 | Endpoint                                                     | Every  | Window                                    |
+| -------------------- | ------------------------------------------------------------ | ------ | ----------------------------------------- |
+| `closures_unplanned` | `/roads/v2.0/closures?closureType=unplanned`                 | 5 min  | now-6h to now+2h                          |
+| `speed_unplanned`    | `/sma/v1.0/speedManagedAreas?speedRestrictionType=unplanned` | 5 min  | now-6h to now+2h                          |
+| `signs`              | `/dvms/v1.0/vms?bBox=minLat,minLon,maxLat,maxLon`            | 3 min  | box around home, or national every 10 min |
+| `closures_planned`   | `/roads/v2.0/closures?closureType=planned`                   | 30 min | now to now+14d                            |
+| `speed_planned`      | `/sma/v1.0/speedManagedAreas?speedRestrictionType=planned`   | 60 min | now to now+14d                            |
 
 `startDateTime`/`endDateTime` are sent as UTC ISO 8601 to the second (`2026-12-10T08:00:00Z`).
 **Unverified**: the docs didn't show the exact format; check the first live call.
 
 DVMS `bBox` is **lat,lon** order, the opposite of TomTom. It's `NH_DVMS_BBOX`, or ~120 km square
-around `HOME_LOCATION` (looked up once at startup, never logged).
+around `HOME_LOCATION` (looked up once at startup, never logged). With neither, no `bBox` is
+sent and the whole network is pulled every 10 minutes: check `pages` for that feed on the first
+live run, since every page counts against the 10-a-minute limit.
 
 ## DATEX II JSON
 
