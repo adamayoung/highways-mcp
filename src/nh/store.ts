@@ -1,0 +1,323 @@
+import type { BBox } from '../geo/geo.js';
+import { HOUR_MS, londonIso, MINUTE_MS, utcSeconds } from '../geo/time.js';
+import type { Sign, TrafficItem } from '../traffic/types.js';
+import type { Logger } from '../util/logger.js';
+import { type NhClient, NhError } from './client.js';
+import { signs, situationItems } from './parse.js';
+
+export type FeedName =
+  'closures_unplanned' | 'speed_unplanned' | 'signs' | 'closures_planned' | 'speed_planned';
+
+/** Load order at startup: live feeds first, then the national planned ones. */
+export const FEEDS: readonly FeedName[] = [
+  'closures_unplanned',
+  'speed_unplanned',
+  'signs',
+  'closures_planned',
+  'speed_planned',
+];
+
+interface FeedSpec {
+  path: string;
+  everyMs: number;
+  params(now: number, box: BBox | undefined): Record<string, string>;
+}
+
+const liveWindow = (now: number) => ({
+  startDateTime: utcSeconds(now - 6 * HOUR_MS),
+  endDateTime: utcSeconds(now + 2 * HOUR_MS),
+});
+const plannedWindow = (now: number) => ({
+  startDateTime: utcSeconds(now),
+  endDateTime: utcSeconds(now + 14 * 24 * HOUR_MS),
+});
+
+const SPECS: Record<FeedName, FeedSpec> = {
+  closures_unplanned: {
+    path: 'roads/v2.0/closures',
+    everyMs: 5 * MINUTE_MS,
+    params: (now) => ({ closureType: 'unplanned', ...liveWindow(now) }),
+  },
+  speed_unplanned: {
+    path: 'sma/v1.0/speedManagedAreas',
+    everyMs: 5 * MINUTE_MS,
+    params: (now) => ({ speedRestrictionType: 'unplanned', ...liveWindow(now) }),
+  },
+  signs: {
+    path: 'dvms/v1.0/vms',
+    everyMs: 3 * MINUTE_MS,
+    // DVMS is the only feed with a server-side box, and it's lat,lon order (TomTom is lon,lat).
+    params: (_now, box) => ({
+      bBox:
+        box === undefined
+          ? ''
+          : [box.minLat, box.minLon, box.maxLat, box.maxLon].map((n) => n.toFixed(4)).join(','),
+    }),
+  },
+  closures_planned: {
+    path: 'roads/v2.0/closures',
+    everyMs: 30 * MINUTE_MS,
+    params: (now) => ({ closureType: 'planned', ...plannedWindow(now) }),
+  },
+  speed_planned: {
+    path: 'sma/v1.0/speedManagedAreas',
+    everyMs: 60 * MINUTE_MS,
+    params: (now) => ({ speedRestrictionType: 'planned', ...plannedWindow(now) }),
+  },
+};
+
+/** A feed is stale once it has missed this many refreshes (and at least 20 minutes). */
+export function staleAfterMs(feed: FeedName): number {
+  return Math.max(20 * MINUTE_MS, SPECS[feed].everyMs * 2.5);
+}
+
+/** Back off this long after NH refuses the key, so a bad key doesn't spend calls. */
+const AUTH_BACKOFF_MS = 30 * MINUTE_MS;
+const FAILURE_RETRY_MS = 2 * MINUTE_MS;
+
+export interface FeedStatus {
+  loaded: boolean;
+  lastSuccess?: number;
+  lastAttempt?: number;
+  records?: number;
+  pages?: number;
+  lastError?: 'auth' | 'rate_limited' | 'upstream' | 'config';
+}
+
+export interface FeedSnapshot<T> {
+  data: T[];
+  asOf: number;
+}
+
+/** Thrown by tools while the feeds they need haven't loaded. */
+export class NhDataError extends Error {
+  constructor(readonly kind: 'warming' | 'not_configured' | 'unavailable') {
+    super(`National Highways data ${kind}`);
+    this.name = 'NhDataError';
+  }
+}
+
+export interface NhSource {
+  readonly configured: boolean;
+  /** The last good snapshot of a situation feed, or undefined while it hasn't loaded. */
+  items(feed: Exclude<FeedName, 'signs'>): FeedSnapshot<TrafficItem> | undefined;
+  signs(): FeedSnapshot<Sign> | undefined;
+  /** Undefined for signs when there's no box (no home location or NH_DVMS_BBOX). */
+  status(): Partial<Record<FeedName, FeedStatus>>;
+}
+
+/**
+ * National Highways feeds polled in the background and held in memory, like tv-mcp's EPG
+ * store. NH data is OGL-licensed, so unlike TomTom it may be held. One client queue spaces every
+ * request, so all feeds together stay under 10 calls a minute. A failed poll keeps the last good
+ * snapshot; tools say how old it is.
+ */
+export class NhStore implements NhSource {
+  readonly #client: NhClient | undefined;
+  readonly #logger: Logger;
+  readonly #now: () => number;
+  #box: BBox | undefined;
+  readonly #feeds: Partial<Record<FeedName, FeedSnapshot<unknown>>> = {};
+  readonly #status: Partial<Record<FeedName, FeedStatus>> = {};
+  readonly #due: Partial<Record<FeedName, number>> = {};
+  #timer: NodeJS.Timeout | undefined;
+  #running = false;
+  #stopped = false;
+
+  constructor(options: {
+    client?: NhClient;
+    logger: Logger;
+    now?: () => number;
+    /** The DVMS box. Without one the signs feed is off. */
+    box?: BBox;
+  }) {
+    this.#client = options.client;
+    this.#logger = options.logger;
+    this.#now = options.now ?? Date.now;
+    this.#box = options.box;
+    for (const feed of FEEDS) {
+      if (this.#enabled(feed)) this.#status[feed] = { loaded: false };
+    }
+  }
+
+  get configured(): boolean {
+    return this.#client !== undefined;
+  }
+
+  /** Set the DVMS box later (it's derived from the home location, which needs a lookup). */
+  setBox(box: BBox): void {
+    this.#box = box;
+    this.#status.signs ??= { loaded: false };
+    this.#due.signs = this.#now();
+    this.#kick(0);
+  }
+
+  #enabled(feed: FeedName): boolean {
+    return this.#client !== undefined && (feed !== 'signs' || this.#box !== undefined);
+  }
+
+  /** Load every feed now (live ones first), then keep each on its schedule. */
+  start(): void {
+    if (this.#client === undefined) {
+      this.#logger.warn('national highways polling off: no NH_SUBSCRIPTION_KEY');
+      return;
+    }
+    const now = this.#now();
+    for (const feed of FEEDS) this.#due[feed] = now;
+    this.#kick(0);
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+  }
+
+  #kick(delayMs: number): void {
+    if (this.#stopped || this.#running) return;
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => void this.#loop(), Math.max(0, delayMs));
+    this.#timer.unref();
+  }
+
+  async #loop(): Promise<void> {
+    if (this.#running) return;
+    this.#running = true;
+    try {
+      for (;;) {
+        if (this.#stopped) return;
+        const next = this.#nextDue();
+        if (next === undefined) return;
+        const wait = next.at - this.#now();
+        if (wait > 0) {
+          this.#running = false;
+          this.#kick(wait);
+          return;
+        }
+        await this.refresh(next.feed);
+      }
+    } finally {
+      this.#running = false;
+    }
+  }
+
+  #nextDue(): { feed: FeedName; at: number } | undefined {
+    let best: { feed: FeedName; at: number } | undefined;
+    for (const feed of FEEDS) {
+      const at = this.#due[feed];
+      if (at === undefined || !this.#enabled(feed)) continue;
+      // FEEDS order breaks ties, so the live feeds load first.
+      if (best === undefined || at < best.at) best = { feed, at };
+    }
+    return best;
+  }
+
+  /** Poll one feed now. Never throws: failures are recorded in its status. */
+  async refresh(feed: FeedName): Promise<void> {
+    const client = this.#client;
+    if (client === undefined || !this.#enabled(feed)) return;
+    const spec = SPECS[feed];
+    const started = this.#now();
+    const status: FeedStatus = (this.#status[feed] ??= { loaded: false });
+    status.lastAttempt = started;
+    try {
+      const { pages } = await client.fetchAll(spec.path, spec.params(started, this.#box));
+      const now = this.#now();
+      const data: { id: string }[] =
+        feed === 'signs'
+          ? dedupe(pages.flatMap((page) => signs(page)))
+          : dedupe(
+              pages.flatMap((page) =>
+                situationItems(page, { planned: feed.endsWith('_planned'), now }),
+              ),
+            );
+      this.#feeds[feed] = { data, asOf: now };
+      Object.assign(status, {
+        loaded: true,
+        lastSuccess: now,
+        records: data.length,
+        pages: pages.length,
+      });
+      delete status.lastError;
+      this.#due[feed] = started + spec.everyMs;
+      this.#logger.info('nh feed loaded', {
+        feed,
+        records: data.length,
+        pages: pages.length,
+        ms: now - started,
+      });
+    } catch (error) {
+      const kind = error instanceof NhError ? error.kind : 'upstream';
+      status.lastError = kind;
+      const retry =
+        kind === 'auth'
+          ? AUTH_BACKOFF_MS
+          : error instanceof NhError && error.retryAfterMs !== undefined
+            ? error.retryAfterMs
+            : Math.min(spec.everyMs, FAILURE_RETRY_MS);
+      this.#due[feed] = this.#now() + retry;
+      this.#logger.warn('nh feed failed', { feed, kind, retryInSeconds: Math.round(retry / 1000) });
+    }
+  }
+
+  items(feed: Exclude<FeedName, 'signs'>): FeedSnapshot<TrafficItem> | undefined {
+    return this.#feeds[feed] as FeedSnapshot<TrafficItem> | undefined;
+  }
+
+  signs(): FeedSnapshot<Sign> | undefined {
+    return this.#feeds.signs as FeedSnapshot<Sign> | undefined;
+  }
+
+  status(): Partial<Record<FeedName, FeedStatus>> {
+    return structuredClone(this.#status);
+  }
+}
+
+function dedupe<T extends { id: string }>(data: T[]): T[] {
+  const seen = new Map<string, T>();
+  for (const item of data) seen.set(item.id, item);
+  return [...seen.values()];
+}
+
+/** A fixed source for tests and local runs. */
+export class StaticNhSource implements NhSource {
+  readonly configured: boolean;
+  readonly #feeds: Partial<Record<FeedName, FeedSnapshot<unknown>>>;
+
+  constructor(feeds: Partial<Record<FeedName, FeedSnapshot<unknown>>>, configured = true) {
+    this.#feeds = feeds;
+    this.configured = configured;
+  }
+
+  items(feed: Exclude<FeedName, 'signs'>): FeedSnapshot<TrafficItem> | undefined {
+    return this.#feeds[feed] as FeedSnapshot<TrafficItem> | undefined;
+  }
+
+  signs(): FeedSnapshot<Sign> | undefined {
+    return this.#feeds.signs as FeedSnapshot<Sign> | undefined;
+  }
+
+  status(): Partial<Record<FeedName, FeedStatus>> {
+    const out: Partial<Record<FeedName, FeedStatus>> = {};
+    for (const feed of FEEDS) {
+      const f = this.#feeds[feed];
+      if (f !== undefined)
+        out[feed] = { loaded: true, lastSuccess: f.asOf, records: f.data.length };
+    }
+    return out;
+  }
+}
+
+/** Status in the shape get_data_status shows. */
+export function feedStatusView(status: FeedStatus | undefined, now: number, feed: FeedName) {
+  if (status === undefined) return { enabled: false };
+  const stale = status.lastSuccess === undefined || now - status.lastSuccess > staleAfterMs(feed);
+  return {
+    loaded: status.loaded,
+    ...(status.lastSuccess === undefined ? {} : { lastSuccess: londonIso(status.lastSuccess) }),
+    ...(status.records === undefined ? {} : { records: status.records }),
+    ...(status.pages === undefined ? {} : { pages: status.pages }),
+    ...(status.loaded && stale ? { stale: true } : {}),
+    ...(status.lastError === undefined ? {} : { lastError: status.lastError }),
+    refreshEveryMinutes: SPECS[feed].everyMs / MINUTE_MS,
+  };
+}

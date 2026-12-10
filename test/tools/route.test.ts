@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { tomtomRoute } from '../fixtures.js';
+import { audits, connect } from './harness.js';
+
+const TO = { postcode: 'TT9 9ZZ' };
+
+describe('route_check', () => {
+  it('gives a leave-by time with live traffic and what is on the route', async () => {
+    const t = await connect();
+    // With arriveAt, TomTom's travel time uses typical traffic; live is 160 s worse.
+    t.tomtom.route = tomtomRoute({ travelTimeInSeconds: 2_300 });
+    const { data, isError } = await t.call('route_check', { to: TO, arriveBy: '09:30' });
+    expect(isError).toBe(false);
+    expect(data.from).toEqual({ label: "home (the server's default location)" });
+    expect(data.to).toEqual({ label: 'TT9 9ZZ' });
+    expect(data.travel).toMatchObject({
+      distanceMiles: 27.4,
+      durationMinutes: 41,
+      leaveBy: '2026-12-10T08:26:20+00:00',
+      arriveBy: '2026-12-10T09:30:00+00:00',
+      bufferMinutes: 10,
+      basis: 'TomTom route for the arrival time, with live traffic now',
+    });
+
+    // The lane closure is reported by both sources and merged; the westbound jam is on the
+    // other carriageway, the M6 accident is far away, and the ended NH closure is gone.
+    expect(data.onRoute).toHaveLength(1);
+    expect(data.onRoute[0]).toMatchObject({
+      kind: 'lane_closure',
+      severity: 'moderate',
+      road: 'A47',
+      direction: 'eastbound',
+      where: 'A47 eastbound between A1 and A1260',
+      description: 'Lane 2 closed for barrier repairs',
+      delayMinutes: 4,
+      sources: ['National Highways', 'TomTom'],
+    });
+    expect(data.plannedLater.map((i: { id: string }) => i.id)).toEqual(['nh:NH-NIGHTS']);
+    expect(data.signs).toEqual([
+      expect.objectContaining({ sign: 'A47/1234B', text: 'QUEUE AHEAD / SLOW DOWN', road: 'A47' }),
+    ]);
+    expect(data.summary).toContain('Leave by 08:26 to arrive 09:30');
+    expect(data.summary).toContain('a lane closure on the A47 eastbound');
+    expect(data.attribution).toEqual([
+      '©1992 - 2026 TomTom. All rights reserved.',
+      "Powered by National Highways' Transport Data Feeds",
+    ]);
+
+    // One route, one incidents and one copyrights request; the key never reaches a log line.
+    expect(t.tomtom.calls.map((u) => u.pathname.split('/')[1])).toEqual([
+      'routing',
+      'traffic',
+      'map',
+    ]);
+    const incidents = t.tomtom.calls[1] as URL;
+    expect(incidents.searchParams.get('timeValidityFilter')).toBe('present');
+    expect(t.lines.join('\n')).not.toContain('test-tomtom-key-123');
+    expect(t.lines.join('\n')).not.toContain('TT1 1AA');
+    expect(audits(t.lines)).toEqual([
+      expect.objectContaining({
+        tool: 'route_check',
+        outcome: 'ok',
+        details: expect.objectContaining({ onRoute: 1 }),
+      }),
+    ]);
+  });
+
+  it("asks TomTom again only once the answer's max-age has passed", async () => {
+    const t = await connect();
+    await t.call('route_check', { to: TO });
+    await t.call('route_check', { to: TO });
+    expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(1);
+    t.clock.now += 31_000;
+    await t.call('route_check', { to: TO });
+    expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(2);
+  });
+
+  it('keeps nothing when TomTom sends no Cache-Control', async () => {
+    const t = await connect();
+    t.tomtom.cacheControl = undefined;
+    await t.call('get_travel_time', { to: TO });
+    await t.call('get_travel_time', { to: TO });
+    expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(2);
+  });
+
+  it('says typical traffic for a trip more than two hours away', async () => {
+    const t = await connect();
+    t.tomtom.route = tomtomRoute({
+      departureTime: '2026-12-10T16:00:00+00:00',
+      arrivalTime: '2026-12-10T16:41:00+00:00',
+    });
+    const { data } = await t.call('get_travel_time', { to: TO, arriveBy: '2026-12-10T16:51' });
+    expect(data.travel.basis).toBe('TomTom route based on typical traffic for that time');
+    expect(data.travel.leaveBy).toBe('2026-12-10T15:50:00+00:00');
+    const url = t.tomtom.calls[0] as URL;
+    expect(url.searchParams.get('arriveAt')).toBe('2026-12-10T16:51:00Z');
+    expect(url.searchParams.get('departAt')).toBeNull();
+  });
+
+  it('refuses arriveBy with departAt, and arriveBy in the past', async () => {
+    const t = await connect();
+    expect(
+      (await t.call('route_check', { to: TO, arriveBy: '09:30', departAt: '09:00' })).text,
+    ).toMatch(/not both/);
+    expect((await t.call('route_check', { to: TO, arriveBy: '07:00' })).text).toMatch(
+      /in the past/,
+    );
+    expect((await t.call('route_check', { to: TO, arriveBy: 'teatime' })).text).toMatch(
+      /Could not read arriveBy/,
+    );
+    expect(t.tomtom.calls).toHaveLength(0);
+  });
+
+  it('explains when TomTom has no key, or refuses it', async () => {
+    const none = await connect({ tomtomKey: null });
+    const a = await none.call('route_check', { to: TO });
+    expect(a.isError).toBe(true);
+    expect(a.text).toMatch(/TomTom is not set up/);
+
+    const refused = await connect();
+    refused.tomtom.status = 403;
+    const b = await refused.call('get_travel_time', { to: TO });
+    expect(b.text).toMatch(/TomTom refused/);
+    expect(b.text).not.toContain('SECRET-DETAIL');
+  });
+
+  it('stops at the daily routing cap', async () => {
+    const t = await connect({ dailyRouting: 1 });
+    t.tomtom.cacheControl = undefined;
+    expect((await t.call('get_travel_time', { to: TO })).isError).toBe(false);
+    const second = await t.call('get_travel_time', { to: TO });
+    expect(second.text).toMatch(/daily TomTom routing allowance is used up/);
+    expect(t.tomtom.calls).toHaveLength(2); // one route, one copyrights
+  });
+
+  it('says when TomTom finds no route', async () => {
+    const t = await connect();
+    t.tomtom.route = { routes: [] };
+    const { text, isError } = await t.call('get_travel_time', { to: TO });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/no driving route/);
+  });
+});
