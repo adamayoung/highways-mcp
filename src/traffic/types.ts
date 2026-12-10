@@ -43,7 +43,7 @@ export interface TrafficItem {
   /** Road number, e.g. "A1", "A47", "M1", "A1(M)". */
   road?: string;
   direction?: Direction;
-  /** Where, in words: "A1 southbound between A606 and A47". */
+  /** Where, in words: "A1 southbound between A43 and A47". */
   where?: string;
   description?: string;
   /** Live delay from TomTom. */

@@ -37,7 +37,7 @@ export const roadInput = z
       .string()
       .regex(/^(M\d{1,3}|A\d{1,4}(\(M\))?|B\d{1,4})$/, 'a road number like A1, A47, M1 or A1(M)'),
   )
-  .describe('Road number, e.g. A1, A47, A14, M1, A606. A1 also matches A1(M).');
+  .describe('Road number, e.g. A1, A47, A14, M1, A43. A1 also matches A1(M).');
 
 export const directionInput = z
   .enum(['northbound', 'southbound', 'eastbound', 'westbound', 'clockwise', 'anticlockwise'])
