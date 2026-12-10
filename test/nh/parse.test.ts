@@ -3,9 +3,10 @@ import { signs, situationItems } from '../../src/nh/parse.js';
 import { nhPlannedClosures, nhSigns, nhSpeedAreas, nhUnplannedClosures, NOW } from '../fixtures.js';
 
 describe('situationItems', () => {
-  it('reads closures and drops ones that have ended', () => {
+  it('keeps active unplanned records past their placeholder end, and drops suspended ones', () => {
     const items = situationItems(nhUnplannedClosures(), { planned: false, now: NOW });
     expect(items).toHaveLength(1);
+    expect(items[0]?.ends).toBeUndefined();
     expect(items[0]).toMatchObject({
       id: 'nh:NH-LANE',
       kind: 'lane_closure',

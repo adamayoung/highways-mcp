@@ -63,6 +63,11 @@ function words(camel: string | undefined): string | undefined {
  * Situations from Closures v2 or Speed Managed Areas as TrafficItems. Records are read one by
  * one, so one we can't read never drops the batch. Items that ended before `now` are dropped:
  * NH keeps completed closures "active" for 7 days after they end.
+ *
+ * Unplanned records are the exception. Live NH data gives every unplanned closure and speed
+ * limit an end time 15 minutes after its start, even while it's still "active" and being
+ * updated, so that end time means nothing: an active unplanned record is kept and its end time
+ * left out. An unplanned record that isn't active ("suspended") still goes by its end time.
  */
 export function situationItems(
   body: Json,
@@ -121,11 +126,14 @@ function recordItem(
   );
   const validity = r.validity ?? findFirst(r, 'validity');
   const starts = parseInstant(text(findFirst(validity, 'overallStartTime')));
-  const ends = parseInstant(text(findFirst(validity, 'overallEndTime')));
+  const status = text(findFirst(validity, 'validityStatus'));
+  const placeholderEnd = !planned && status?.toLowerCase() === 'active';
+  const ends = placeholderEnd
+    ? undefined
+    : parseInstant(text(findFirst(validity, 'overallEndTime')));
   const updated = parseInstant(
     text(r.situationRecordVersionTime) ?? text(findFirst(r, 'situationRecordVersionTime')),
   );
-  const status = text(findFirst(validity, 'validityStatus'));
   const probability = text(findFirst(r, 'probabilityOfOccurrence'));
   const compliance = text(findFirst(r, 'complianceOption'));
 

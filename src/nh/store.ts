@@ -1,5 +1,5 @@
 import type { BBox } from '../geo/geo.js';
-import { HOUR_MS, londonIso, MINUTE_MS, utcSeconds } from '../geo/time.js';
+import { HOUR_MS, londonIso, MINUTE_MS, nhDateTime } from '../geo/time.js';
 import type { Sign, TrafficItem } from '../traffic/types.js';
 import type { Logger } from '../util/logger.js';
 import { type NhClient, NhError } from './client.js';
@@ -24,12 +24,12 @@ interface FeedSpec {
 }
 
 const liveWindow = (now: number) => ({
-  startDateTime: utcSeconds(now - 6 * HOUR_MS),
-  endDateTime: utcSeconds(now + 2 * HOUR_MS),
+  startDateTime: nhDateTime(now - 6 * HOUR_MS),
+  endDateTime: nhDateTime(now + 2 * HOUR_MS),
 });
 const plannedWindow = (now: number) => ({
-  startDateTime: utcSeconds(now),
-  endDateTime: utcSeconds(now + 14 * 24 * HOUR_MS),
+  startDateTime: nhDateTime(now),
+  endDateTime: nhDateTime(now + 14 * 24 * HOUR_MS),
 });
 
 const SPECS: Record<FeedName, FeedSpec> = {
