@@ -73,9 +73,7 @@ export function incidentItem(raw: unknown): TrafficItem | undefined {
     kind === 'closure' ? 'closed' : (SEVERITY_BY_MAGNITUDE[key(p.magnitudeOfDelay)] ?? 'unknown');
   const road = normaliseRoad(p.roadNumbers?.[0]) ?? normaliseRoad(p.from) ?? normaliseRoad(p.to);
   const direction = directionOfLine(points);
-  const between =
-    p.from && p.to ? `between ${p.from} and ${p.to}` : p.from ? `at ${p.from}` : undefined;
-  const where = [road, direction, between].filter((x) => x !== undefined && x !== '').join(' ');
+  const where = whereText(road, direction, p.from ?? undefined, p.to ?? undefined);
   const description = (p.events ?? [])
     .map((e) => e.description)
     .filter((d): d is string => typeof d === 'string' && d !== '')
@@ -105,6 +103,29 @@ export function incidentItem(raw: unknown): TrafficItem | undefined {
     ...(p.timeValidity === 'future' ? { planned: true } : {}),
     points,
   };
+}
+
+/**
+ * "A1 northbound between Testford and Testcity". TomTom gives no road number for local roads,
+ * only the from/to names, so those read "on Mill Lane northbound" when both names are the
+ * same street, or "local road eastbound between Testham and Glebe Road".
+ */
+export function whereText(
+  road: string | undefined,
+  direction: string | undefined,
+  from: string | undefined,
+  to: string | undefined,
+): string {
+  const a = from?.trim() || undefined;
+  const b = to?.trim() || undefined;
+  if (road === undefined && a !== undefined && (b === undefined || a === b)) {
+    return [`on ${a}`, direction].filter((x) => x !== undefined).join(' ');
+  }
+  const span = a !== undefined && b !== undefined ? `between ${a} and ${b}` : (a ?? b);
+  const span2 = span === undefined ? undefined : span.startsWith('between') ? span : `at ${span}`;
+  return [road ?? (span2 === undefined ? undefined : 'local road'), direction, span2]
+    .filter((x) => x !== undefined && x !== '')
+    .join(' ');
 }
 
 function optionalTime(name: 'starts' | 'ends' | 'lastUpdated', text: string | null | undefined) {

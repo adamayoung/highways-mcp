@@ -6,8 +6,10 @@ import {
   fromLondonWallClock,
   londonIso,
   londonMidnight,
+  londonClock,
   londonParts,
 } from '../geo/time.js';
+import { byImpact } from '../traffic/impact.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
 import type { ToolContext } from '../mcp/context.js';
@@ -15,6 +17,7 @@ import { jsonResult, READ_ONLY, runTool } from './result.js';
 import {
   attributions,
   directionInput,
+  describeItem,
   distanceTo,
   itemView,
   near,
@@ -74,8 +77,42 @@ export function nightsOf(item: TrafficItem): { overnight: boolean; nights?: stri
   return { overnight: true, nights };
 }
 
+/** Works running more than two weeks: big schemes, listed after the closures that come and go. */
+export function longRunning(item: TrafficItem): boolean {
+  return (
+    item.starts !== undefined && item.ends !== undefined && item.ends - item.starts > 14 * DAY_MS
+  );
+}
+
+/** " (21:00 to 05:00, nights from Wed 10 Dec)" or " (from Thu 11 Dec 20:00)". */
+function timesText(item: TrafficItem): string {
+  if (item.starts === undefined) return '';
+  const { overnight, nights } = nightsOf(item);
+  const clock = (ms: number) => londonClock(ms);
+  if (overnight && item.ends !== undefined) {
+    const n = nights?.length ?? 1;
+    return ` (${clock(item.starts)} to ${clock(item.ends)}, ${n} night${n === 1 ? '' : 's'} from ${dayText(item.starts)})`;
+  }
+  return item.ends === undefined
+    ? ` (from ${dayText(item.starts)} ${clock(item.starts)})`
+    : ` (${dayText(item.starts)} ${clock(item.starts)} to ${dayText(item.ends)} ${clock(item.ends)})`;
+}
+
+function dayText(ms: number): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  }).format(ms);
+}
+
 function closureView(context: ToolContext, item: TrafficItem, from?: { lat: number; lon: number }) {
-  return { ...itemView(context, item, from), ...nightsOf(item) };
+  return {
+    ...itemView(context, item, from),
+    ...nightsOf(item),
+    ...(longRunning(item) ? { longRunning: true } : {}),
+  };
 }
 
 export const closureTools: ToolModule = {
@@ -138,12 +175,27 @@ export const closureTools: ToolModule = {
             );
           }
           if (place !== undefined) items = near(items, place, args.radiusMiles);
+          const dayOf = (i: TrafficItem) => londonParts(Math.max(i.starts ?? start, start)).day;
           items.sort(
             (a, b) =>
+              Number(longRunning(a)) - Number(longRunning(b)) ||
+              dayOf(a).localeCompare(dayOf(b)) ||
+              byImpact(a, b) ||
               (a.starts ?? 0) - (b.starts ?? 0) ||
-              (place === undefined ? 0 : distanceTo(a, place) - distanceTo(b, place)) ||
-              a.id.localeCompare(b.id),
+              (place === undefined ? 0 : distanceTo(a, place) - distanceTo(b, place)),
           );
+          const short = items.filter((i) => !longRunning(i));
+          const sentences: string[] = [];
+          if (items.length === 0) sentences.push('No closures found.');
+          for (const i of short.slice(0, 3)) sentences.push(`${describeItem(i)}${timesText(i)}.`);
+          if (short.length > 3) sentences.push(`${short.length - 3} more after those.`);
+          const longCount = items.length - short.length;
+          if (longCount > 0) {
+            sentences.push(
+              `Plus ${longCount} long-running scheme${longCount === 1 ? '' : 's'} (over two weeks), listed last.`,
+            );
+          }
+          const summary = sentences.join(' ');
 
           return jsonResult(
             {
@@ -154,6 +206,7 @@ export const closureTools: ToolModule = {
               ...(place === undefined
                 ? {}
                 : { location: placeView(place), radiusMiles: args.radiusMiles }),
+              summary,
               closures: items.slice(0, MAX_ITEMS).map((i) => closureView(context, i, place)),
               ...(items.length > MAX_ITEMS ? { more: items.length - MAX_ITEMS } : {}),
               ...(nh.asOf === undefined ? {} : { dataAsOf: londonIso(nh.asOf) }),

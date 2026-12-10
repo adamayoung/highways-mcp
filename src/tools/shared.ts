@@ -239,28 +239,101 @@ export function directionFits(item: TrafficItem, wanted: Direction | undefined):
   );
 }
 
-/** A short "1 lane closure on the A1 southbound" for summaries. */
-export function describeBriefly(item: TrafficItem): string {
-  const what: Record<string, string> = {
-    accident: 'an accident',
-    jam: 'queueing traffic',
-    closure: 'a closure',
-    lane_closure: 'a lane closure',
-    roadworks: 'roadworks',
-    weather: 'bad weather',
-    broken_down_vehicle: 'a broken-down vehicle',
-    speed_limit: 'a temporary speed limit',
-    other: 'an incident',
-  };
-  const on =
-    item.road === undefined
-      ? ''
-      : ` on the ${item.road}${item.direction && item.direction !== 'both' ? ` ${item.direction}` : ''}`;
+const WHAT: Record<string, string> = {
+  accident: 'accident',
+  jam: 'queueing traffic',
+  closure: 'closed',
+  lane_closure: 'lane closed',
+  roadworks: 'roadworks',
+  weather: 'bad weather',
+  broken_down_vehicle: 'broken-down vehicle',
+  speed_limit: 'temporary speed limit',
+  other: 'incident',
+};
+
+const NOUN: Record<string, [string, string]> = {
+  accident: ['accident', 'accidents'],
+  jam: ['queue', 'queues'],
+  closure: ['closure', 'closures'],
+  lane_closure: ['lane closure', 'lane closures'],
+  roadworks: ['set of roadworks', 'sets of roadworks'],
+  weather: ['weather warning', 'weather warnings'],
+  broken_down_vehicle: ['broken-down vehicle', 'broken-down vehicles'],
+  speed_limit: ['speed limit', 'speed limits'],
+  other: ['other incident', 'other incidents'],
+};
+
+/** The first clause of a description, short enough to quote: "Stationary traffic". */
+function shortText(text: string | undefined, max = 60): string | undefined {
+  const first = text?.split(/[;.]\s/)[0]?.trim();
+  if (first === undefined || first === '') return undefined;
+  const clipped = first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  return clipped.charAt(0).toLowerCase() + clipped.slice(1);
+}
+
+/** "A1 northbound at Testford": where an item is, in words a person can place. */
+export function placeText(item: TrafficItem): string {
+  if (item.where !== undefined && item.where !== '') {
+    return item.road !== undefined && !item.where.includes(item.road)
+      ? `${item.road} ${item.where}`
+      : item.where;
+  }
+  if (item.road !== undefined) {
+    return [item.road, item.direction === 'both' ? undefined : item.direction]
+      .filter((x) => x !== undefined)
+      .join(' ');
+  }
+  return 'a local road';
+}
+
+/**
+ * One item as a sentence fragment an assistant can quote: "A1 northbound at Testford: stationary
+ * traffic, 17 min delay (linked to: B1234 exit slip closed)".
+ */
+export function describeItem(item: TrafficItem, all: readonly TrafficItem[] = []): string {
   const delay =
     item.delayMinutes === undefined || item.delayMinutes === 0
       ? ''
-      : ` (${item.delayMinutes} min delay)`;
-  return `${what[item.kind] ?? 'an incident'}${on}${delay}`;
+      : `, ${item.delayMinutes} min delay`;
+  const related =
+    item.relatedTo === undefined ? undefined : all.find((i) => i.id === item.relatedTo);
+  const cause =
+    related === undefined ? '' : ` (linked to ${placeText(related)}: ${whatText(related, 40)})`;
+  return `${placeText(item)}: ${whatText(item)}${delay}${cause}`;
+}
+
+function whatText(item: TrafficItem, max = 60): string {
+  return item.kind === 'speed_limit' && item.speedLimitMph !== undefined
+    ? `${item.speedLimitMph} mph limit`
+    : (shortText(item.description, max) ?? WHAT[item.kind] ?? 'incident');
+}
+
+/**
+ * A summary for a list already in impact order: the top few in full, then a count of the rest by
+ * kind. "A1 northbound at Testford: stationary traffic, 17 min delay. Also 12 more: 9 closures
+ * and 3 queues, mostly on local roads."
+ */
+export function summariseItems(items: readonly TrafficItem[], top = 3): string {
+  if (items.length === 0) return '';
+  const head = items
+    .slice(0, top)
+    .map((i) => describeItem(i, items))
+    .join('. ');
+  const rest = items.slice(top);
+  if (rest.length === 0) return `${head}.`;
+  const counts = new Map<string, number>();
+  for (const i of rest) counts.set(i.kind, (counts.get(i.kind) ?? 0) + 1);
+  const parts = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, n]) => {
+      const [one, many] = NOUN[kind] ?? ['incident', 'incidents'];
+      return `${n} ${n === 1 ? one : many}`;
+    });
+  const list =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  const local = rest.filter((i) => i.road === undefined || i.road.startsWith('B')).length;
+  const mostlyLocal = local * 2 > rest.length ? ', mostly on local roads' : '';
+  return `${head}. Also ${rest.length} more: ${list}${mostlyLocal}.`;
 }
 
 /** The distance from a point to an item, for sorting. */

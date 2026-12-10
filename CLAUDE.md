@@ -49,7 +49,11 @@ npm run build        # tsc -> dist/
    fields by name at any depth and `situationItems`/`signs` parse records one by one. TomTom
    schemas in `src/tomtom/upstream.ts` are `z.looseObject` with everything optional. One bad
    record never drops a batch.
-8. **Tests make no live calls.** `test/fixtures.ts` has fake postcodes.io, TomTom and DATEX
+8. **Relevance over volume.** Answers are quoted by an assistant, so lists go biggest impact
+   first (`byImpact`), summaries name the road, place and delay (`summariseItems`), and
+   `route_check` only counts items running along the route in its direction (`alongRoute`), not
+   a buffer around it.
+9. **Tests make no live calls.** `test/fixtures.ts` has fake postcodes.io, TomTom and DATEX
    payloads; `test/tools/harness.ts` wires a real `TomTomService` to the fake fetch and a
    `StaticNhSource`.
 
@@ -62,8 +66,9 @@ src/tomtom/   client.ts (URLs, errors), upstream.ts (raw schemas), parse.ts (-> 
 src/nh/       client.ts (queue, x-next paging), datex.ts (forgiving DATEX readers), parse.ts
               (situations -> TrafficItem, DVMS -> Sign), store.ts (NhStore polling schedule)
 src/traffic/  types.ts (TrafficItem, Sign), roads.ts (road numbers, directions), merge.ts
-              (TomTom + NH de-duplication)
-src/geo/      geo.ts (distances, boxes, corridors), time.ts (UK time)
+              (TomTom + NH de-duplication), dedupe.ts (NH duplicates), impact.ts (ranking by
+              delay, kind and road class), along.ts (is an item on the route, in its direction)
+src/geo/      geo.ts (distances, boxes, bearings), time.ts (UK time)
 src/tools/    route.ts (route_check, get_travel_time), incidents.ts, closures.ts, signs.ts,
               status.ts, shared.ts (places, item views, attribution), result.ts (errors)
 src/auth, oauth  passphrase sign-in on the stateless OAuth server (same as fuel-mcp)

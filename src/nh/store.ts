@@ -3,6 +3,7 @@ import { HOUR_MS, londonIso, MINUTE_MS, nhDateTime } from '../geo/time.js';
 import type { Sign, TrafficItem } from '../traffic/types.js';
 import type { Logger } from '../util/logger.js';
 import { type NhClient, NhError } from './client.js';
+import { dedupeItems } from '../traffic/dedupe.js';
 import { signs, situationItems } from './parse.js';
 
 export type FeedName =
@@ -235,9 +236,11 @@ export class NhStore implements NhSource {
       const data: { id: string }[] =
         feed === 'signs'
           ? dedupe(pages.flatMap((page) => signs(page)))
-          : dedupe(
-              pages.flatMap((page) =>
-                situationItems(page, { planned: feed.endsWith('_planned'), now }),
+          : dedupeItems(
+              dedupe(
+                pages.flatMap((page) =>
+                  situationItems(page, { planned: feed.endsWith('_planned'), now }),
+                ),
               ),
             );
       this.#feeds[feed] = { data, asOf: now };

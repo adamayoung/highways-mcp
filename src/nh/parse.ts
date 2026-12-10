@@ -67,7 +67,8 @@ function words(camel: string | undefined): string | undefined {
  * Unplanned records are the exception. Live NH data gives every unplanned closure and speed
  * limit an end time 15 minutes after its start, even while it's still "active" and being
  * updated, so that end time means nothing: an active unplanned record is kept and its end time
- * left out. An unplanned record that isn't active ("suspended") still goes by its end time.
+ * left out. Suspended records, and ones under way that haven't been updated for four weeks,
+ * are dropped too.
  */
 export function situationItems(
   body: Json,
@@ -78,15 +79,27 @@ export function situationItems(
     for (const raw of list(situation.situationRecord)) {
       try {
         const item = recordItem(raw, situation, options.planned);
-        if (item !== undefined && (item.ends === undefined || item.ends >= options.now)) {
-          items.push(item);
-        }
+        if (item !== undefined && current(item, options.now)) items.push(item);
       } catch {
         // A record we can't read: skip it.
       }
     }
   }
   return items;
+}
+
+/** Records not updated for this long, and already under way, are treated as abandoned. */
+export const STALE_AFTER_MS = 28 * 24 * 60 * 60 * 1000;
+
+/**
+ * Still worth showing: not ended, not suspended, and (once under way) updated in the last four
+ * weeks. Live data has closures last touched months ago that are long gone.
+ */
+function current(item: TrafficItem, now: number): boolean {
+  if (item.ends !== undefined && item.ends < now) return false;
+  if (item.status?.toLowerCase() === 'suspended') return false;
+  const underWay = item.starts === undefined || item.starts <= now;
+  return !(underWay && item.lastUpdated !== undefined && now - item.lastUpdated > STALE_AFTER_MS);
 }
 
 function recordItem(
@@ -168,6 +181,22 @@ function recordItem(
   };
 }
 
+/** Pictogram codes NH puts in text lines, like "[hca1]". Their meanings aren't published. */
+const PICTOGRAM_CODE = /\[[a-z0-9_-]{1,12}\]/gi;
+
+/**
+ * A sign's lines joined with " / ", with pictogram codes taken out. A sign showing only a
+ * pictogram says so; one showing nothing at all is undefined.
+ */
+export function signText(lines: readonly string[]): string | undefined {
+  const raw = lines.map((l) => l.trim()).filter((l) => l !== '');
+  if (raw.length === 0) return undefined;
+  const words = raw
+    .map((l) => l.replace(PICTOGRAM_CODE, ' ').replace(/\s+/g, ' ').trim())
+    .filter((l) => l !== '');
+  return words.length === 0 ? '(symbol only)' : words.join(' / ');
+}
+
 /**
  * Signs from DVMS. A sign showing nothing has no message and is dropped. Text only: NH doesn't
  * publish pictograms, and leaves some instructional messages out by design.
@@ -181,7 +210,8 @@ export function signs(body: Json): Sign[] {
         const lines = findAll(findFirst(entry, 'vmsMessage') ?? entry, 'textLine').filter(
           (l): l is string => typeof l === 'string' && l.trim() !== '',
         );
-        if (lines.length === 0) return;
+        const shown = signText(lines);
+        if (shown === undefined) return;
         const lat =
           number(findFirst(entry, 'latitude')) ?? number(findFirst(controller, 'latitude'));
         const lon =
@@ -203,7 +233,7 @@ export function signs(body: Json): Sign[] {
           id: entries.length > 1 ? `${name ?? ref}#${index + 1}` : (name ?? ref),
           ...(road === undefined ? {} : { road }),
           ...(direction === undefined ? {} : { direction }),
-          text: lines.map((l) => l.trim().replace(/\s+/g, ' ')).join(' / '),
+          text: shown,
           ...(setAt === undefined ? {} : { setAt }),
           point: { lat, lon },
         });

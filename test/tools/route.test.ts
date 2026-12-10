@@ -40,7 +40,9 @@ describe('route_check', () => {
       expect.objectContaining({ sign: 'A47/1234B', text: 'QUEUE AHEAD / SLOW DOWN', road: 'A47' }),
     ]);
     expect(data.summary).toContain('Leave by 08:26 to arrive 09:30');
-    expect(data.summary).toContain('a lane closure on the A47 eastbound');
+    expect(data.summary).toContain(
+      'A47 eastbound between A1 and A1260: lane 2 closed for barrier repairs, 4 min delay.',
+    );
     expect(data.attribution).toEqual([
       '©1992 - 2026 TomTom. All rights reserved.',
       "Powered by National Highways' Transport Data Feeds",

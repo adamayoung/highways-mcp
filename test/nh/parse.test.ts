@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { signs, situationItems } from '../../src/nh/parse.js';
+import { signs, signText, situationItems } from '../../src/nh/parse.js';
 import { nhPlannedClosures, nhSigns, nhSpeedAreas, nhUnplannedClosures, NOW } from '../fixtures.js';
 
 describe('situationItems', () => {
@@ -72,5 +72,66 @@ describe('signs', () => {
       ['A1/9999J', 'A1', 'FOG / SLOW DOWN'],
     ]);
     expect(list[0]?.point).toEqual({ lat: 52.6003, lon: -0.55 });
+  });
+});
+
+describe('signText', () => {
+  it('takes out pictogram codes', () => {
+    expect(signText(['Caution', '[hca1]'])).toBe('Caution');
+    expect(signText(['[hca1] QUEUE', 'AHEAD'])).toBe('QUEUE / AHEAD');
+    expect(signText(['[hca1]'])).toBe('(symbol only)');
+    expect(signText(['  '])).toBeUndefined();
+  });
+});
+
+describe('situationItems freshness', () => {
+  const record = (o: Record<string, unknown>) => ({
+    D2Payload: {
+      situation: [
+        {
+          idG: 'S1',
+          situationRecord: [
+            {
+              sitRoadOrCarriagewayOrLaneManagement: {
+                idG: 'R1',
+                situationRecordVersionTime: o.updated,
+                validity: {
+                  validityStatus: o.status,
+                  validityTimeSpecification: { overallStartTime: o.start, overallEndTime: o.end },
+                },
+                locationReference: { posList: '52.6 -0.5 52.6 -0.49' },
+                roadName: 'A14',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  it('drops suspended records and ones under way that have not been updated for weeks', () => {
+    const fresh = {
+      updated: '2026-12-10T07:00:00Z',
+      status: 'active',
+      start: '2026-12-01T00:00:00Z',
+      end: '2027-03-01T00:00:00Z',
+    };
+    expect(situationItems(record(fresh), { planned: true, now: NOW })).toHaveLength(1);
+    expect(
+      situationItems(record({ ...fresh, status: 'suspended' }), { planned: true, now: NOW }),
+    ).toHaveLength(0);
+    expect(
+      situationItems(record({ ...fresh, updated: '2026-03-10T07:00:00Z' }), {
+        planned: true,
+        now: NOW,
+      }),
+    ).toHaveLength(0);
+    // Not started yet: an old update time is fine.
+    expect(
+      situationItems(
+        record({ ...fresh, updated: '2026-03-10T07:00:00Z', start: '2026-12-20T00:00:00Z' }),
+        { planned: true, now: NOW },
+      ),
+    ).toHaveLength(1);
   });
 });
