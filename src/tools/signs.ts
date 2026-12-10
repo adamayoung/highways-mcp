@@ -1,0 +1,112 @@
+import { z } from 'zod';
+import { distanceMiles } from '../geo/geo.js';
+import { londonIso } from '../geo/time.js';
+import { NhDataError } from '../nh/store.js';
+import { directionMatches, roadMatches } from '../traffic/roads.js';
+import { jsonResult, READ_ONLY, runTool } from './result.js';
+import {
+  attributions,
+  directionInput,
+  minutesAgo,
+  placeFields,
+  placeView,
+  resolvePlace,
+  roadInput,
+} from './shared.js';
+import type { ToolModule } from './types.js';
+
+const MAX_SIGNS = 30;
+const NOTE =
+  'Signs showing nothing are left out. Some instructional messages are not published by National Highways.';
+
+export const signTools: ToolModule = {
+  name: 'signs',
+  register(server, context) {
+    server.registerTool(
+      'get_signs',
+      {
+        title: 'Motorway signs',
+        description:
+          'What the National Highways electronic signs (gantries and roadside message signs) say ' +
+          'right now: "what do the A1 signs say?". Newest messages first. Covers the area around ' +
+          "the server's home location. No TomTom requests.",
+        inputSchema: {
+          road: roadInput.optional(),
+          direction: directionInput.optional(),
+          ...placeFields,
+          radiusMiles: z
+            .number()
+            .min(1)
+            .max(40)
+            .default(20)
+            .describe('Search radius (default 20).'),
+        },
+        annotations: READ_ONLY,
+      },
+      (args) =>
+        runTool(context, 'get_signs', async () => {
+          if (!context.nh.configured) throw new NhDataError('not_configured');
+          const snapshot = context.nh.signs();
+          if (snapshot === undefined) {
+            const status = context.nh.status().signs;
+            throw new NhDataError(
+              status === undefined
+                ? 'not_configured'
+                : status.lastError === undefined
+                  ? 'warming'
+                  : 'unavailable',
+            );
+          }
+          const placeGiven =
+            args.postcode !== undefined || args.lat !== undefined || args.lon !== undefined;
+          const place =
+            args.road === undefined || placeGiven ? await resolvePlace(context, args) : undefined;
+          let signs = snapshot.data.map((s) => ({
+            sign: s,
+            distance: place === undefined ? undefined : distanceMiles(place, s.point),
+          }));
+          if (place !== undefined)
+            signs = signs.filter((s) => (s.distance ?? 0) <= args.radiusMiles);
+          if (args.road !== undefined)
+            signs = signs.filter((s) => roadMatches(s.sign.road, args.road as string));
+          if (args.direction !== undefined) {
+            signs = signs.filter((s) =>
+              directionMatches(
+                s.sign.direction,
+                args.direction as NonNullable<typeof args.direction>,
+              ),
+            );
+          }
+          signs.sort(
+            (a, b) =>
+              (b.sign.setAt ?? 0) - (a.sign.setAt ?? 0) || a.sign.id.localeCompare(b.sign.id),
+          );
+
+          return jsonResult(
+            {
+              ...(place === undefined
+                ? {}
+                : { location: placeView(place), radiusMiles: args.radiusMiles }),
+              signs: signs.slice(0, MAX_SIGNS).map(({ sign, distance }) => ({
+                sign: sign.id,
+                ...(sign.road === undefined ? {} : { road: sign.road }),
+                ...(sign.direction === undefined ? {} : { direction: sign.direction }),
+                text: sign.text,
+                ...(sign.setAt === undefined
+                  ? {}
+                  : { setAt: londonIso(sign.setAt), ageMinutes: minutesAgo(context, sign.setAt) }),
+                ...(distance === undefined
+                  ? {}
+                  : { distanceMiles: Math.round(distance * 10) / 10 }),
+              })),
+              ...(signs.length > MAX_SIGNS ? { more: signs.length - MAX_SIGNS } : {}),
+              note: NOTE,
+              dataAsOf: londonIso(snapshot.asOf),
+              attribution: await attributions(context, { tomtom: false, nh: true }),
+            },
+            { signs: signs.length, road: args.road !== undefined },
+          );
+        }),
+    );
+  },
+};

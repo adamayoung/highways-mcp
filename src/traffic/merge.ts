@@ -1,0 +1,78 @@
+import { lineToLineMiles } from '../geo/geo.js';
+import { NH_SOURCE, SEVERITY_RANK, TOMTOM_SOURCE, type TrafficItem } from './types.js';
+
+/** Two items closer than this (about 300 m) can be the same event. */
+const SAME_PLACE_MILES = 0.19;
+
+const closureKinds = new Set(['closure', 'lane_closure', 'roadworks']);
+
+function timesOverlap(a: TrafficItem, b: TrafficItem): boolean {
+  const aStart = a.starts ?? Number.NEGATIVE_INFINITY;
+  const bStart = b.starts ?? Number.NEGATIVE_INFINITY;
+  const aEnd = a.ends ?? Number.POSITIVE_INFINITY;
+  const bEnd = b.ends ?? Number.POSITIVE_INFINITY;
+  return aStart <= bEnd && bStart <= aEnd;
+}
+
+function samePlace(a: TrafficItem, b: TrafficItem): boolean {
+  return (
+    a.road !== undefined &&
+    a.road === b.road &&
+    lineToLineMiles(a.points, b.points) <= SAME_PLACE_MILES &&
+    timesOverlap(a, b)
+  );
+}
+
+/** A TomTom item reporting the same thing as an NH item. */
+function compatible(tomtom: TrafficItem, nh: TrafficItem): boolean {
+  if (nh.kind === 'speed_limit') return false;
+  if (closureKinds.has(tomtom.kind) && closureKinds.has(nh.kind)) return true;
+  // Anything TomTom sees on a stretch NH has closed unplanned is the same event.
+  return nh.planned === false && tomtom.kind !== 'jam';
+}
+
+/**
+ * Merge TomTom and National Highways items describing the same event. NH wins on what is
+ * closed, lanes and planned times; TomTom adds the live delay and its severity. A TomTom jam on
+ * the same stretch as an NH closure stays separate, with `relatedTo` naming the closure.
+ *
+ * Done per answer, in memory, and never stored (TomTom terms 11.6.1).
+ */
+export function mergeItems(
+  nh: readonly TrafficItem[],
+  tomtom: readonly TrafficItem[],
+): TrafficItem[] {
+  const merged = nh.map((item) => ({ ...item, sources: [...item.sources] }));
+  const out: TrafficItem[] = [];
+  for (const t of tomtom) {
+    const match = merged.find((n) => compatible(t, n) && samePlace(t, n));
+    if (match !== undefined) {
+      if (!match.sources.includes(TOMTOM_SOURCE)) match.sources.push(TOMTOM_SOURCE);
+      if (t.delayMinutes !== undefined) {
+        match.delayMinutes = Math.max(match.delayMinutes ?? 0, t.delayMinutes);
+      }
+      if (SEVERITY_RANK[t.severity] > SEVERITY_RANK[match.severity]) match.severity = t.severity;
+      match.lengthMiles ??= t.lengthMiles;
+      if ((t.lastUpdated ?? 0) > (match.lastUpdated ?? 0)) match.lastUpdated = t.lastUpdated;
+      continue;
+    }
+    const related =
+      t.kind === 'jam'
+        ? merged.find(
+            (n) => closureKinds.has(n.kind) && n.sources.includes(NH_SOURCE) && samePlace(t, n),
+          )
+        : undefined;
+    out.push(related === undefined ? t : { ...t, relatedTo: related.id });
+  }
+  return [...merged, ...out];
+}
+
+/** Most severe first, then longest delay, then most recently updated. */
+export function bySeverity(a: TrafficItem, b: TrafficItem): number {
+  return (
+    SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+    (b.delayMinutes ?? 0) - (a.delayMinutes ?? 0) ||
+    (b.lastUpdated ?? 0) - (a.lastUpdated ?? 0) ||
+    a.id.localeCompare(b.id)
+  );
+}
