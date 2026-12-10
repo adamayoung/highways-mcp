@@ -41,7 +41,7 @@ describe('NhStore', () => {
     await s.store.refresh('closures_unplanned');
     const url = s.state.calls[0] as URL;
     expect(url.searchParams.get('closureType')).toBe('unplanned');
-    expect(url.searchParams.get('startDateTime')).toBe('2026-12-10T02:00:00Z');
+    expect(url.searchParams.get('startDateTime')).toBe('2026-12-10T02:00:00');
     expect(s.store.items('closures_unplanned')?.data.map((i) => i.id)).toEqual(['nh:NH-LANE']);
 
     s.state.status = 500;

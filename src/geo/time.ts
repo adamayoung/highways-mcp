@@ -102,6 +102,14 @@ export function parseInstant(text: string | undefined | null): number | undefine
 }
 
 /** ISO 8601 in UTC to the second, the form both upstreams take. */
+/**
+ * A UTC time with no zone suffix ("2026-12-10T08:00:00"). National Highways rejects times that
+ * end in "Z" with a 422, but accepts this form.
+ */
+export function nhDateTime(ms: number): string {
+  return utcSeconds(ms).replace(/Z$/, '');
+}
+
 export function utcSeconds(ms: number): string {
   return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 }

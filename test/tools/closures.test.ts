@@ -4,6 +4,7 @@ import { connect } from './harness.js';
 
 describe('get_planned_closures', () => {
   it('lists overnight works on a road, night by night, with no TomTom calls', async () => {
+    // NH-LANE is a live unplanned closure with no known end, so it may still be there tonight.
     const t = await connect();
     const { data } = await t.call('get_planned_closures', { road: 'A47', when: 'tonight' });
     expect(data.window).toEqual({
@@ -12,6 +13,7 @@ describe('get_planned_closures', () => {
     });
     expect(data.location).toBeUndefined();
     expect(data.closures).toEqual([
+      expect.objectContaining({ id: 'nh:NH-LANE', status: 'active' }),
       expect.objectContaining({
         id: 'nh:NH-NIGHTS',
         kind: 'closure',

@@ -25,8 +25,10 @@ Checked 2026-12-10. Base `https://api.data.nationalhighways.co.uk`.
 | `closures_planned`   | `/roads/v2.0/closures?closureType=planned`                   | 30 min | now to now+14d                            |
 | `speed_planned`      | `/sma/v1.0/speedManagedAreas?speedRestrictionType=planned`   | 60 min | now to now+14d                            |
 
-`startDateTime`/`endDateTime` are sent as UTC ISO 8601 to the second (`2026-12-10T08:00:00Z`).
-**Unverified**: the docs didn't show the exact format; check the first live call.
+`startDateTime`/`endDateTime` are sent as UTC to the second with **no zone suffix**
+(`2026-12-10T08:00:00`, `nhDateTime` in `src/geo/time.ts`). Verified live on 2026-12-10: a
+trailing `Z` gets a 422. Not known yet: whether NH reads a zoneless time as UTC or UK time. The
+windows are wide enough that an hour either way doesn't matter, but check this in summer time.
 
 DVMS `bBox` is **lat,lon** order, the opposite of TomTom. It's `NH_DVMS_BBOX`, or ~120 km square
 around `HOME_LOCATION` (looked up once at startup, never logged). With neither, no `bBox` is
@@ -59,7 +61,14 @@ fixture test per feed.
 
 - A planned record stays `planned` inside its window until confirmed active.
 - Completed closures stay `active` for 7 days after they end: we drop anything whose
-  `overallEndTime` has passed.
+  `overallEndTime` has passed. Planned records only, see the next point.
+- Unplanned closures and speed limits (seen live 2026-12-10) all have an `overallEndTime`
+  exactly 15 minutes after `overallStartTime`, even while `active` and still being updated.
+  So for an unplanned record that's `active` we ignore the end time (keep it, show no end).
+  Unplanned records that aren't `active` (`suspended`) still go by their end time. That
+  `suspended` means finished is our reading of the data, not documented.
+- Unplanned NH records were about 20 minutes old at best, so TomTom is fresher for new
+  incidents.
 - Where planned and unplanned speed limits overlap, NH say show the lower.
 - A cleared sign has no message; DVMS leaves out some instructional messages by design and
   never sends pictograms. `get_signs` says so.

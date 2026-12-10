@@ -273,7 +273,10 @@ const situations = (records: unknown[]) => ({
   D2Payload: { situation: records.map((r, i) => ({ idG: `S${i}`, situationRecord: [r] })) },
 });
 
-/** Unplanned closures: a lane closure on the route that TomTom also reports, and an ended one. */
+/**
+ * Unplanned closures: a lane closure on the route that TomTom also reports, and a suspended one.
+ * Like live NH data, each unplanned record's end time is 15 minutes after its start.
+ */
 export function nhUnplannedClosures() {
   return situations([
     closureRecord({
@@ -286,7 +289,7 @@ export function nhUnplannedClosures() {
       direction: 'eastBound',
       posList: '52.6 -0.515 52.6 -0.49',
       start: '2026-12-09T20:00:00Z',
-      end: '2026-12-10T10:00:00Z',
+      end: '2026-12-09T20:15:00Z',
     }),
     closureRecord({
       id: 'NH-OLD',
@@ -296,7 +299,8 @@ export function nhUnplannedClosures() {
       direction: 'northBound',
       posList: '52.61 -0.6 52.62 -0.6',
       start: '2026-12-01T20:00:00Z',
-      end: '2026-12-02T06:00:00Z',
+      end: '2026-12-01T20:15:00Z',
+      status: 'suspended',
     }),
   ]);
 }
@@ -340,7 +344,7 @@ export function nhSpeedAreas() {
       direction: 'southBound',
       posList: '52.7 -0.65 52.65 -0.66',
       start: '2026-12-09T00:00:00Z',
-      end: '2026-12-20T00:00:00Z',
+      end: '2026-12-09T00:15:00Z',
       speedKmh: 64.3736,
     }),
   ]);
