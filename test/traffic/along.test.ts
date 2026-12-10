@@ -122,6 +122,28 @@ describe('dedupeItems', () => {
     expect(out.map((i) => i.id)).toEqual(['nh:b']);
   });
 
+  it('keeps a copy that runs further, and drops the shorter one inside it', () => {
+    const longer = closure('nh:long', {
+      lastUpdated: 1,
+      points: [
+        { lat: 52.6, lon: -0.5 },
+        { lat: 52.6, lon: -0.46 },
+      ],
+    });
+    const out = dedupeItems([closure('nh:short', { lastUpdated: 2 }), longer]);
+    expect(out.map((i) => i.id)).toEqual(['nh:long']);
+  });
+
+  it('keeps an overlapping copy that reaches beyond the kept one', () => {
+    const further = closure('nh:further', {
+      points: [
+        { lat: 52.6, lon: -0.49 },
+        { lat: 52.6, lon: -0.47 },
+      ],
+    });
+    expect(dedupeItems([closure('nh:a'), further])).toHaveLength(2);
+  });
+
   it('keeps closures on other nights, directions or stretches', () => {
     const out = dedupeItems([
       closure('nh:a'),
