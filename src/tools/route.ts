@@ -1,16 +1,18 @@
 import { z } from 'zod';
-import { bearing, boxAreaKm2, boxOf, distanceToLineMiles, thin, type Point } from '../geo/geo.js';
+import { boxAreaKm2, boxOf, distanceToLineMiles, thin } from '../geo/geo.js';
 import { HOUR_MS, londonClock, londonIso, MINUTE_MS } from '../geo/time.js';
 import { MAX_BOX_KM2, TomTomUnavailable } from '../tomtom/source.js';
 import { TomTomError } from '../tomtom/client.js';
 import type { RouteResult } from '../tomtom/parse.js';
-import { bySeverity, mergeItems } from '../traffic/merge.js';
-import type { Direction, Sign, TrafficItem } from '../traffic/types.js';
+import { alongRoute, oppositeDirection } from '../traffic/along.js';
+import { byImpact } from '../traffic/impact.js';
+import { mergeItems } from '../traffic/merge.js';
+import type { Sign, TrafficItem } from '../traffic/types.js';
 import type { ToolContext } from '../mcp/context.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import {
   attributions,
-  describeBriefly,
+  describeItem,
   itemView,
   minutesAgo,
   nhItems,
@@ -18,6 +20,7 @@ import {
   placeView,
   readTime,
   resolvePlace,
+  summariseItems,
   type PlaceArgs,
   type ResolvedPlace,
   timeInput,
@@ -30,6 +33,9 @@ const LIVE_WINDOW_MS = 2 * HOUR_MS;
 const MAX_ROUTE_POINTS = 600;
 const MAX_ON_ROUTE = 15;
 const MAX_SIGNS = 10;
+/** How far either side of the route TomTom is asked about, and signs are looked for. */
+const ROUTE_BOX_MILES = 0.5;
+const SIGN_MILES = 0.2;
 
 const journeyFields = {
   from: placeInput
@@ -181,44 +187,6 @@ function travelSentence(travel: ReturnType<typeof travelView>): string {
   return head;
 }
 
-/** The compass direction the route is heading at the point nearest `p`. */
-function routeDirectionAt(route: readonly Point[], p: Point): Direction | undefined {
-  if (route.length < 2) return undefined;
-  let best = 0;
-  let bestD = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < route.length; i++) {
-    const d = Math.abs((route[i] as Point).lat - p.lat) + Math.abs((route[i] as Point).lon - p.lon);
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
-  }
-  const a = route[Math.max(0, best - 2)] as Point;
-  const b = route[Math.min(route.length - 1, best + 2)] as Point;
-  const deg = bearing(a, b);
-  if (deg >= 315 || deg < 45) return 'northbound';
-  if (deg < 135) return 'eastbound';
-  if (deg < 225) return 'southbound';
-  return 'westbound';
-}
-
-const OPPOSITE: Partial<Record<Direction, Direction>> = {
-  northbound: 'southbound',
-  southbound: 'northbound',
-  eastbound: 'westbound',
-  westbound: 'eastbound',
-};
-
-/** On the corridor and not clearly on the other carriageway. */
-function onRoute(item: TrafficItem, route: readonly Point[], miles: number): boolean {
-  if (!item.points.some((p) => distanceToLineMiles(p, route) <= miles)) return false;
-  const dir = item.direction;
-  if (dir === undefined || OPPOSITE[dir] === undefined) return true;
-  const here = item.points[Math.floor(item.points.length / 2)] as Point;
-  const routeDir = routeDirectionAt(route, here);
-  return routeDir === undefined || OPPOSITE[dir] !== routeDir;
-}
-
 function overlaps(item: TrafficItem, start: number, end: number): boolean {
   return (
     (item.starts ?? Number.NEGATIVE_INFINITY) <= end &&
@@ -252,15 +220,7 @@ export const routeTools: ToolModule = {
           'signs (National Highways), plus planned closures later today. Use one call per ' +
           'journey; get_travel_time is the cheaper choice when only the time matters. Costs 1 ' +
           'TomTom route and 1 incidents request.',
-        inputSchema: {
-          ...journeyFields,
-          corridorMiles: z
-            .number()
-            .min(0.2)
-            .max(3)
-            .default(1)
-            .describe('How far either side of the route counts as "on it" (default 1).'),
-        },
+        inputSchema: journeyFields,
         annotations: READ_ONLY,
       },
       (args) =>
@@ -273,12 +233,12 @@ export const routeTools: ToolModule = {
           // TomTom incidents in the route's box, unless it's bigger than TomTom allows.
           let tomtomItems: TrafficItem[] = [];
           let usedTomTomIncidents = false;
-          const box = boxOf(line, args.corridorMiles);
+          const box = boxOf(line, ROUTE_BOX_MILES);
           if (box !== undefined && boxAreaKm2(box) <= MAX_BOX_KM2) {
             try {
               const cached = await context.tomtom.incidents(box, false);
               usedTomTomIncidents = true;
-              tomtomItems = cached.value.filter((i) => onRoute(i, line, args.corridorMiles));
+              tomtomItems = cached.value.filter((i) => alongRoute(i, line));
             } catch (error) {
               if (!(error instanceof TomTomUnavailable || error instanceof TomTomError))
                 throw error;
@@ -304,11 +264,11 @@ export const routeTools: ToolModule = {
             notes.push('National Highways data is not set up on this server.');
           else if (nh.missing.length > 0)
             notes.push('Some National Highways data is still loading.');
-          const nhOnRoute = nh.items.filter((i) => onRoute(i, line, args.corridorMiles));
+          const nhOnRoute = nh.items.filter((i) => alongRoute(i, line));
           const during = nhOnRoute.filter((i) => overlaps(i, journey.start, journey.end));
           const items = mergeItems(during, tomtomItems)
             .filter((i) => overlaps(i, journey.start, journey.end))
-            .sort(bySeverity);
+            .sort(byImpact);
           const laterEnd = Math.max(journey.end, now) + 24 * HOUR_MS;
           const plannedLater = nhOnRoute
             .filter(
@@ -320,19 +280,19 @@ export const routeTools: ToolModule = {
             .sort((a, b) => (a.starts ?? 0) - (b.starts ?? 0));
 
           const signs = (context.nh.signs()?.data ?? [])
-            .filter((s) => distanceToLineMiles(s.point, line) <= Math.min(args.corridorMiles, 0.5))
+            .filter(
+              (s) =>
+                distanceToLineMiles(s.point, line) <= SIGN_MILES &&
+                !oppositeDirection(s.direction, line, s.point),
+            )
             .sort((a, b) => (b.setAt ?? 0) - (a.setAt ?? 0))
             .slice(0, MAX_SIGNS);
 
-          const serious = items.filter((i) => i.severity !== 'minor' && i.severity !== 'unknown');
-          const mention = (serious.length > 0 ? serious : items).slice(0, 2).map(describeBriefly);
           const summary = [
             travelSentence(journey.travel),
-            items.length === 0
-              ? 'Nothing reported on the route.'
-              : `${items.length} thing${items.length === 1 ? '' : 's'} on the route, including ${mention.join(' and ')}.`,
+            items.length === 0 ? 'Nothing reported on the route.' : summariseItems(items, 2),
             plannedLater.length > 0
-              ? `Planned later: ${describeBriefly(plannedLater[0] as TrafficItem)} from ${londonClock(plannedLater[0]?.starts ?? 0)}.`
+              ? `Planned later: ${describeItem(plannedLater[0] as TrafficItem)}, from ${londonClock(plannedLater[0]?.starts ?? 0)}.`
               : '',
           ]
             .filter((s) => s !== '')

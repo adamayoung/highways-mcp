@@ -65,11 +65,16 @@ fixture test per feed.
 - Unplanned closures and speed limits (seen live 2026-12-10) all have an `overallEndTime`
   exactly 15 minutes after `overallStartTime`, even while `active` and still being updated.
   So for an unplanned record that's `active` we ignore the end time (keep it, show no end).
-  Unplanned records that aren't `active` (`suspended`) still go by their end time. That
-  `suspended` means finished is our reading of the data, not documented.
+  `suspended` records are dropped: that it means finished is our reading of the data, not
+  documented.
+- Some records are months stale (an `active` closure last updated in March, seen live). Records
+  already under way and not updated for 28 days are dropped (`STALE_AFTER_MS`).
+- The same closure can appear under several ids. `dedupeItems` keeps one per road, direction,
+  kind and start/end hour within ~300 m.
 - Unplanned NH records were about 20 minutes old at best, so TomTom is fresher for new
   incidents.
 - Where planned and unplanned speed limits overlap, NH say show the lower.
-- A cleared sign has no message; DVMS leaves out some instructional messages by design and
-  never sends pictograms. `get_signs` says so.
+- A cleared sign has no message; DVMS leaves out some instructional messages by design.
+- Text lines can hold pictogram codes like `[hca1]` (seen live). Their meanings aren't
+  published, so `signText` strips them; a sign showing only a code reads `(symbol only)`.
 - NTIS subscriber feeds are skipped (push-only, and sign-up pages are gone).

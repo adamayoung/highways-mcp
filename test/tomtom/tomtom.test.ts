@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TomTomBudget } from '../../src/tomtom/budget.js';
 import { MaxAgeCache, maxAgeMs } from '../../src/tomtom/cache.js';
-import { incidentItems, routeResult } from '../../src/tomtom/parse.js';
+import { incidentItems, routeResult, whereText } from '../../src/tomtom/parse.js';
 import { tomtomIncidents, tomtomRoute } from '../fixtures.js';
 
 describe('TomTom parsing', () => {
@@ -74,5 +74,22 @@ describe('TomTomBudget', () => {
     clock.now += 2 * 3_600_000;
     expect(budget.take('incidents')).toBe(true);
     expect(budget.status().incidents).toMatchObject({ requestsToday: 1, requestsThisMonth: 3 });
+  });
+});
+
+describe('whereText', () => {
+  it('names the road when TomTom gives one', () => {
+    expect(whereText('A1', 'northbound', 'Testford', 'Testcity')).toBe(
+      'A1 northbound between Testford and Testcity',
+    );
+  });
+
+  it('reads local roads with no number', () => {
+    expect(whereText(undefined, 'northbound', 'Mill Lane', 'Mill Lane')).toBe(
+      'on Mill Lane northbound',
+    );
+    expect(whereText(undefined, 'eastbound', 'Testford', 'Glebe Road')).toBe(
+      'local road eastbound between Testford and Glebe Road',
+    );
   });
 });

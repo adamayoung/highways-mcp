@@ -3,14 +3,14 @@ import { boxAround } from '../geo/geo.js';
 import { londonIso } from '../geo/time.js';
 import { TomTomError } from '../tomtom/client.js';
 import { TomTomUnavailable } from '../tomtom/source.js';
-import { bySeverity, mergeItems } from '../traffic/merge.js';
+import { byImpact } from '../traffic/impact.js';
+import { mergeItems } from '../traffic/merge.js';
 import { roadMatches } from '../traffic/roads.js';
-import { SEVERITY_RANK, type TrafficItem } from '../traffic/types.js';
+import type { TrafficItem } from '../traffic/types.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
 import {
   attributions,
   categoryInput,
-  describeBriefly,
   distanceTo,
   itemView,
   near,
@@ -19,6 +19,7 @@ import {
   placeView,
   resolvePlace,
   roadInput,
+  summariseItems,
 } from './shared.js';
 import type { ToolModule } from './types.js';
 
@@ -35,8 +36,8 @@ export const incidentTools: ToolModule = {
           'What is happening on the roads around a place right now: "anything on the A1 this ' +
           'morning?", "is there traffic near Stamford?". Accidents, queues, closures, lane ' +
           'closures, roadworks and weather, from TomTom (every road) and National Highways ' +
-          '(motorways and major A roads), merged when they report the same thing, most severe ' +
-          'first. For a journey use route_check instead; for closures later this week use ' +
+          '(motorways and major A roads), merged when they report the same thing, biggest ' +
+          'impact first (delay, then what it is, then the kind of road). For a journey use route_check instead; for closures later this week use ' +
           'get_planned_closures. Costs 1 TomTom incidents request.',
         inputSchema: {
           ...placeFields,
@@ -105,21 +106,13 @@ export const incidentTools: ToolModule = {
             const wanted = new Set<string>(args.categories);
             items = items.filter((i) => wanted.has(i.kind));
           }
-          items.sort(
-            (a, b) =>
-              SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
-              distanceTo(a, place) - distanceTo(b, place) ||
-              bySeverity(a, b),
-          );
+          items.sort((a, b) => byImpact(a, b) || distanceTo(a, place) - distanceTo(b, place));
 
           const where = `${args.road === undefined ? '' : `on the ${args.road} `}within ${args.radiusMiles} miles`;
           const summary =
             items.length === 0
               ? `Nothing reported ${where}.`
-              : `${items.length} ${items.length === 1 ? 'item' : 'items'} ${where}: ${items
-                  .slice(0, 3)
-                  .map(describeBriefly)
-                  .join('; ')}.`;
+              : `${items.length} ${items.length === 1 ? 'item' : 'items'} ${where}, biggest first. ${summariseItems(items)}`;
 
           return jsonResult(
             {
