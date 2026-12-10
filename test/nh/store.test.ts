@@ -64,10 +64,24 @@ describe('NhStore', () => {
     expect(s.store.signs()?.data).toHaveLength(2);
   });
 
-  it('leaves the signs feed off without a box, and everything off without a key', () => {
+  it('pulls signs for the whole network without a box, and polls nothing without a key', async () => {
     const logger = createLogger({ level: 'silent' });
     expect(new NhStore({ logger }).status()).toEqual({});
-    const client = new NhClient({ subscriptionKey: 'k'.repeat(20), logger });
-    expect(Object.keys(new NhStore({ client, logger }).status())).not.toContain('signs');
+
+    const s = setup();
+    const client = new NhClient({
+      subscriptionKey: 'k'.repeat(20),
+      logger,
+      fetch: (input) => {
+        s.state.calls.push(new URL(input instanceof Request ? input.url : input.toString()));
+        return Promise.resolve(new Response(JSON.stringify(nhSigns())));
+      },
+      sleep: () => Promise.resolve(),
+    });
+    const store = new NhStore({ client, logger, now: () => s.clock.now });
+    await store.refresh('signs');
+    expect((s.state.calls[0] as URL).searchParams.has('bBox')).toBe(false);
+    expect(store.signs()?.data).toHaveLength(2);
+    expect(store.status().signs).toMatchObject({ loaded: true, national: true });
   });
 });

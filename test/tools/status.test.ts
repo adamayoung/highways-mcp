@@ -22,3 +22,14 @@ describe('get_data_status', () => {
     expect(t.tomtom.calls).toHaveLength(2);
   });
 });
+
+describe('server instructions', () => {
+  it('tell the assistant to pass a location when the server has no home', async () => {
+    const withHome = await connect();
+    expect(withHome.client.getInstructions()).toMatch(/the server uses its home location/);
+    const withoutHome = await connect({ home: null });
+    const text = withoutHome.client.getInstructions() ?? '';
+    expect(text).toMatch(/no home location: always pass where the user is/);
+    expect(text).not.toMatch(/uses its home location/);
+  });
+});

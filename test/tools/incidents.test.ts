@@ -50,6 +50,9 @@ describe('get_incidents', () => {
   it('needs a place when there is no home', async () => {
     const t = await connect({ home: null });
     const { text } = await t.call('get_incidents', {});
-    expect(text).toMatch(/no home location set/);
+    expect(text).toMatch(/no home location. Pass the user's location/);
+    expect(t.tomtom.calls).toHaveLength(0);
+    // With a place it works as usual.
+    expect((await t.call('get_incidents', { postcode: 'TT1 1AA' })).isError).toBe(false);
   });
 });

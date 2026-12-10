@@ -3,8 +3,10 @@
 # to the Azure CLI as an Owner of the subscription and to the GitHub CLI as a repo admin:
 #
 #   PLAN_ID=/subscriptions/.../resourceGroups/<rg>/providers/Microsoft.Web/serverfarms/<plan> \
-#   CUSTOM_DOMAIN=highways.example.com HOME_LOCATION="<postcode>" ALERT_EMAIL=you@example.com \
-#     ./infra/setup.sh
+#   CUSTOM_DOMAIN=highways.example.com ALERT_EMAIL=you@example.com ./infra/setup.sh
+#
+# HOME_LOCATION is optional. Without it the assistant passes the user's location on every call,
+# and motorway signs are pulled for the whole network instead of a box around home.
 #
 # Needs only the shared App Service plan from adamayoung/mcp-platform: no shared storage.
 #

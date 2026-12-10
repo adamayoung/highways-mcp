@@ -47,12 +47,15 @@ const SPECS: Record<FeedName, FeedSpec> = {
     path: 'dvms/v1.0/vms',
     everyMs: 3 * MINUTE_MS,
     // DVMS is the only feed with a server-side box, and it's lat,lon order (TomTom is lon,lat).
-    params: (_now, box) => ({
-      bBox:
-        box === undefined
-          ? ''
-          : [box.minLat, box.minLon, box.maxLat, box.maxLon].map((n) => n.toFixed(4)).join(','),
-    }),
+    // Without a box (no home location or NH_DVMS_BBOX) the whole network is pulled, less often.
+    params: (_now, box): Record<string, string> =>
+      box === undefined
+        ? {}
+        : {
+            bBox: [box.minLat, box.minLon, box.maxLat, box.maxLon]
+              .map((n) => n.toFixed(4))
+              .join(','),
+          },
   },
   closures_planned: {
     path: 'roads/v2.0/closures',
@@ -66,9 +69,16 @@ const SPECS: Record<FeedName, FeedSpec> = {
   },
 };
 
-/** A feed is stale once it has missed this many refreshes (and at least 20 minutes). */
+/** How often the national (no-box) signs pull runs: it may be many pages. */
+export const NATIONAL_SIGNS_EVERY_MS = 10 * MINUTE_MS;
+
+function everyMs(feed: FeedName, box: BBox | undefined): number {
+  return feed === 'signs' && box === undefined ? NATIONAL_SIGNS_EVERY_MS : SPECS[feed].everyMs;
+}
+
+/** A feed is stale once it has missed a few refreshes (and at least 20 minutes). */
 export function staleAfterMs(feed: FeedName): number {
-  return Math.max(20 * MINUTE_MS, SPECS[feed].everyMs * 2.5);
+  return Math.max(20 * MINUTE_MS, everyMs(feed, undefined) * 2.5);
 }
 
 /** Back off this long after NH refuses the key, so a bad key doesn't spend calls. */
@@ -82,6 +92,8 @@ export interface FeedStatus {
   records?: number;
   pages?: number;
   lastError?: 'auth' | 'rate_limited' | 'upstream' | 'config';
+  /** Signs only: pulled for the whole network (no box). */
+  national?: boolean;
 }
 
 export interface FeedSnapshot<T> {
@@ -102,7 +114,6 @@ export interface NhSource {
   /** The last good snapshot of a situation feed, or undefined while it hasn't loaded. */
   items(feed: Exclude<FeedName, 'signs'>): FeedSnapshot<TrafficItem> | undefined;
   signs(): FeedSnapshot<Sign> | undefined;
-  /** Undefined for signs when there's no box (no home location or NH_DVMS_BBOX). */
   status(): Partial<Record<FeedName, FeedStatus>>;
 }
 
@@ -128,7 +139,7 @@ export class NhStore implements NhSource {
     client?: NhClient;
     logger: Logger;
     now?: () => number;
-    /** The DVMS box. Without one the signs feed is off. */
+    /** The DVMS box. Without one, signs are pulled for the whole network every 10 minutes. */
     box?: BBox;
   }) {
     this.#client = options.client;
@@ -147,13 +158,12 @@ export class NhStore implements NhSource {
   /** Set the DVMS box later (it's derived from the home location, which needs a lookup). */
   setBox(box: BBox): void {
     this.#box = box;
-    this.#status.signs ??= { loaded: false };
     this.#due.signs = this.#now();
     this.#kick(0);
   }
 
-  #enabled(feed: FeedName): boolean {
-    return this.#client !== undefined && (feed !== 'signs' || this.#box !== undefined);
+  #enabled(_feed: FeedName): boolean {
+    return this.#client !== undefined;
   }
 
   /** Load every feed now (live ones first), then keep each on its schedule. */
@@ -231,6 +241,7 @@ export class NhStore implements NhSource {
               ),
             );
       this.#feeds[feed] = { data, asOf: now };
+      if (feed === 'signs') status.national = this.#box === undefined;
       Object.assign(status, {
         loaded: true,
         lastSuccess: now,
@@ -238,7 +249,7 @@ export class NhStore implements NhSource {
         pages: pages.length,
       });
       delete status.lastError;
-      this.#due[feed] = started + spec.everyMs;
+      this.#due[feed] = started + everyMs(feed, this.#box);
       this.#logger.info('nh feed loaded', {
         feed,
         records: data.length,
@@ -253,7 +264,7 @@ export class NhStore implements NhSource {
           ? AUTH_BACKOFF_MS
           : error instanceof NhError && error.retryAfterMs !== undefined
             ? error.retryAfterMs
-            : Math.min(spec.everyMs, FAILURE_RETRY_MS);
+            : Math.min(everyMs(feed, this.#box), FAILURE_RETRY_MS);
       this.#due[feed] = this.#now() + retry;
       this.#logger.warn('nh feed failed', { feed, kind, retryInSeconds: Math.round(retry / 1000) });
     }
@@ -318,6 +329,9 @@ export function feedStatusView(status: FeedStatus | undefined, now: number, feed
     ...(status.pages === undefined ? {} : { pages: status.pages }),
     ...(status.loaded && stale ? { stale: true } : {}),
     ...(status.lastError === undefined ? {} : { lastError: status.lastError }),
-    refreshEveryMinutes: SPECS[feed].everyMs / MINUTE_MS,
+    refreshEveryMinutes:
+      (feed === 'signs' && status.national === true
+        ? NATIONAL_SIGNS_EVERY_MS
+        : SPECS[feed].everyMs) / MINUTE_MS,
   };
 }

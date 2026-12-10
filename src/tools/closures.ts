@@ -90,7 +90,7 @@ export const closureTools: ToolModule = {
           'major A roads, from National Highways: "is the A47 shut overnight this week?", ' +
           '"any closures near me tonight?". Covers today to 14 days ahead; overnight works list ' +
           'each night. With a road and no place it searches that whole road; otherwise around the ' +
-          'place (home by default). National Highways roads only: local roads are in get_incidents. ' +
+          "place (the server home location, or pass the user's). National Highways roads only: local roads are in get_incidents. " +
           'No TomTom requests.',
         inputSchema: {
           road: roadInput.optional(),

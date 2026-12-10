@@ -40,7 +40,9 @@ npm run build        # tsc -> dist/
    `SIGN_IN_PASSPHRASE`, `OAUTH_TOKEN_KEY`. TomTom v5 puts the key in the query string, so never
    log a TomTom URL (log the API name and status). Upstream error text is never passed through
    (`TomTomError`, `NhError` carry our words). `no-console` is a lint error.
-6. **`HOME_LOCATION` is personal.** Never in a tool result (answers say "home"), log line, audit
+6. **`HOME_LOCATION` is personal and optional.** Production runs without it: the assistant
+   passes the user's location, and `serverInstructions(hasHome)` says so. Every tool must work
+   with an explicit place and no home. When set, it's never in a tool result (answers say "home"), log line, audit
    line, test fixture or commit. The repo is public: use placeholders (`TT1 1AA`, `Testtown`).
    TomTom routing URLs contain coordinates, which is another reason never to log them.
 7. **Defensive parsing.** NH's DATEX JSON shape has changed before; `src/nh/datex.ts` finds

@@ -6,16 +6,28 @@ import { defaultToolModules, type ToolModule } from '../tools/index.js';
 import { SERVER_NAME, SERVER_VERSION } from '../version.js';
 import type { ToolContext } from './context.js';
 
-export const SERVER_INSTRUCTIONS =
+const INTRO =
   'Live and planned traffic for England: TomTom for incidents and travel times on every road, ' +
   'National Highways for closures, signs and speed limits on motorways and major A roads. ' +
   'route_check answers "how is my drive to X" with travel time, a leave-by time and everything ' +
   'on the route: use it for journeys. get_travel_time gives just the time. get_incidents answers ' +
   '"anything on the A1"; get_planned_closures answers "is the A47 shut this week"; get_signs ' +
-  'gives gantry messages. Places are a postcode, town or lat/lon; with none, the server uses its ' +
-  'home location. Times are UK time. Say how old each item is, quote the source, and include the ' +
-  'attribution. TomTom calls are limited each month, so prefer one route_check per journey over ' +
-  'several calls, and do not repeat a call just to re-check. Read-only.';
+  'gives gantry messages. ';
+const PLACES_WITH_HOME =
+  'Places are a postcode, town or lat/lon; with none, the server uses its home location. ';
+const PLACES_WITHOUT_HOME =
+  'Places are a postcode, town or lat/lon. This server has no home location: always pass where ' +
+  'the user is (from on route_check and get_travel_time, postcode or lat/lon on the others), ' +
+  "using the user's home or current location if you know it, and ask them if you don't. ";
+const OUTRO =
+  'Times are UK time. Say how old each item is, quote the source, and include the attribution. ' +
+  'TomTom calls are limited each month, so prefer one route_check per journey over several ' +
+  'calls, and do not repeat a call just to re-check. Read-only.';
+
+/** The server instructions, which depend on whether HOME_LOCATION is set. */
+export function serverInstructions(hasHome: boolean): string {
+  return INTRO + (hasHome ? PLACES_WITH_HOME : PLACES_WITHOUT_HOME) + OUTRO;
+}
 
 export interface McpServerOptions {
   /** Per-account tool call limits. Every tool call is counted when set. */
@@ -30,7 +42,7 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: SERVER_INSTRUCTIONS },
+    { instructions: serverInstructions(context.defaults.homeLocation !== undefined) },
   );
   wrapToolCalls(server, context, options.limiter);
   for (const module of modules) {

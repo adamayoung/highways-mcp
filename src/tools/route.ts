@@ -32,7 +32,11 @@ const MAX_ON_ROUTE = 15;
 const MAX_SIGNS = 10;
 
 const journeyFields = {
-  from: placeInput.optional().describe('Start. Leave out for home.'),
+  from: placeInput
+    .optional()
+    .describe(
+      "Start. Leave out for the server's home location if it has one; otherwise pass where the user is.",
+    ),
   to: placeInput.describe('Destination: postcode, town or lat/lon.'),
   arriveBy: timeInput
     .optional()
