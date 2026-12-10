@@ -27,6 +27,11 @@ import { fingerprint, randomId, type TokenSealer } from './sealer.js';
 const CODE_TTL_SECONDS = 60;
 const REQUEST_TTL_SECONDS = 15 * 60;
 const MAX_REDIRECT_URIS = 5;
+/**
+ * ChatGPT's per-connector callback (OpenAI auth docs), used when it doesn't take the stable one.
+ * Same reasoning as CHATGPT_REDIRECT_URI: the code only ever reaches chatgpt.com.
+ */
+const CHATGPT_CALLBACK = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 // Payloads inside sealed tokens. Short keys keep the tokens small.
@@ -129,6 +134,11 @@ export class HighwaysOAuthProvider implements OAuthServerProvider {
         }
         for (const uri of uris) {
           if (!this.isAllowedRedirectUri(uri)) {
+            // Redirect URIs aren't secret, and this is how a new client's callback gets found.
+            this.#logger.warn('oauth register rejected', {
+              redirectUri: uri.slice(0, 200),
+              client: client.client_name?.slice(0, 100),
+            });
             throw new InvalidClientMetadataError(`redirect_uri not allowed: ${uri.slice(0, 200)}`);
           }
         }
@@ -146,6 +156,7 @@ export class HighwaysOAuthProvider implements OAuthServerProvider {
   isAllowedRedirectUri(uri: string): boolean {
     if (this.#redirectUris.includes(uri)) return true;
     if (uri.length > 512 || !URL.canParse(uri)) return false;
+    if (CHATGPT_CALLBACK.test(uri)) return true;
     const url = new URL(uri);
     return (
       url.protocol === 'http:' &&
