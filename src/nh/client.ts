@@ -6,7 +6,7 @@ export const NH_URL = 'https://api.data.nationalhighways.co.uk/';
 export const REQUEST_SPACING_MS = 6_500;
 const TIMEOUT_MS = 30_000;
 /** A runaway stop for x-next paging. */
-const MAX_PAGES = 60;
+export const MAX_PAGES = 60;
 
 /**
  * Why a National Highways call failed. `auth`: the subscription key was refused (401/403).
@@ -60,22 +60,30 @@ export class NhClient {
     this.#spacingMs = options.spacingMs ?? REQUEST_SPACING_MS;
   }
 
-  /** Every page of `path` with `params`, in order. Returns the page bodies and the page count. */
-  async fetchAll(path: string, params: Record<string, string>): Promise<{ pages: unknown[] }> {
+  /**
+   * Every page of `path` with `params`, in order. `truncated` is true when paging was stopped at
+   * MAX_PAGES with more to come, so the pages are not the whole feed.
+   */
+  async fetchAll(
+    path: string,
+    params: Record<string, string>,
+  ): Promise<{ pages: unknown[]; truncated: boolean }> {
     const first = new URL(path, NH_URL);
     for (const [k, v] of Object.entries(params)) first.searchParams.set(k, v);
     const pages: unknown[] = [];
     let url: URL | undefined = first;
+    let truncated = false;
     while (url !== undefined) {
       if (pages.length >= MAX_PAGES) {
-        this.#logger.warn('nh paging stopped at the page limit', { path });
+        this.#logger.warn('nh paging stopped at the page limit', { path, pages: pages.length });
+        truncated = true;
         break;
       }
       const { body, next } = await this.#enqueue(url);
       pages.push(body);
       url = next;
     }
-    return { pages };
+    return { pages, truncated };
   }
 
   #enqueue(url: URL): Promise<{ body: unknown; next?: URL }> {

@@ -24,8 +24,16 @@ interface FeedSpec {
   params(now: number, box: BBox | undefined): Record<string, string>;
 }
 
+/**
+ * How far back the live feeds ask. Unplanned records carry a placeholder end 15 minutes after
+ * their start, so if NH filters on that, a window of a few hours would lose a closure that has
+ * been running longer than the window. A day covers any incident still worth showing; records
+ * that are over come back "suspended" or past their end and are dropped when parsed.
+ */
+const LIVE_LOOKBACK_MS = 24 * HOUR_MS;
+
 const liveWindow = (now: number) => ({
-  startDateTime: nhDateTime(now - 6 * HOUR_MS),
+  startDateTime: nhDateTime(now - LIVE_LOOKBACK_MS),
   endDateTime: nhDateTime(now + 2 * HOUR_MS),
 });
 const plannedWindow = (now: number) => ({
@@ -92,6 +100,8 @@ export interface FeedStatus {
   lastAttempt?: number;
   records?: number;
   pages?: number;
+  /** The last load stopped at the page limit, so records are missing. */
+  truncated?: boolean;
   lastError?: 'auth' | 'rate_limited' | 'upstream' | 'config';
   /** Signs only: pulled for the whole network (no box). */
   national?: boolean;
@@ -235,7 +245,7 @@ export class NhStore implements NhSource {
     const status: FeedStatus = (this.#status[feed] ??= { loaded: false });
     status.lastAttempt = started;
     try {
-      const { pages } = await client.fetchAll(spec.path, spec.params(started, box));
+      const { pages, truncated } = await client.fetchAll(spec.path, spec.params(started, box));
       const now = this.#now();
       const data: { id: string }[] =
         feed === 'signs'
@@ -256,12 +266,15 @@ export class NhStore implements NhSource {
         records: data.length,
         pages: pages.length,
       });
+      if (truncated) status.truncated = true;
+      else delete status.truncated;
       delete status.lastError;
       this.#due[feed] = started + everyMs(feed, this.#box);
       this.#logger.info('nh feed loaded', {
         feed,
         records: data.length,
         pages: pages.length,
+        ...(truncated ? { truncated } : {}),
         ms: now - started,
       });
     } catch (error) {
@@ -273,7 +286,16 @@ export class NhStore implements NhSource {
           : error instanceof NhError && error.retryAfterMs !== undefined
             ? error.retryAfterMs
             : Math.min(everyMs(feed, this.#box), FAILURE_RETRY_MS);
-      this.#due[feed] = this.#now() + retry;
+      const until = this.#now() + retry;
+      this.#due[feed] = until;
+      // A refused key or a 429 is about the key, not this feed: every feed shares it, so hold
+      // them all back. Otherwise the next due feed calls again 6.5 s later, ignoring Retry-After.
+      if (kind === 'auth' || kind === 'rate_limited') {
+        for (const other of FEEDS) {
+          const due = this.#due[other];
+          if (due !== undefined && due < until) this.#due[other] = until;
+        }
+      }
       this.#logger.warn('nh feed failed', { feed, kind, retryInSeconds: Math.round(retry / 1000) });
     }
   }
@@ -335,6 +357,7 @@ export function feedStatusView(status: FeedStatus | undefined, now: number, feed
     ...(status.lastSuccess === undefined ? {} : { lastSuccess: londonIso(status.lastSuccess) }),
     ...(status.records === undefined ? {} : { records: status.records }),
     ...(status.pages === undefined ? {} : { pages: status.pages }),
+    ...(status.truncated === true ? { truncated: true } : {}),
     ...(status.loaded && stale ? { stale: true } : {}),
     ...(status.lastError === undefined ? {} : { lastError: status.lastError }),
     refreshEveryMinutes:
