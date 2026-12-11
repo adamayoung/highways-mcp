@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NhClient } from '../../src/nh/client.js';
-import { NhStore } from '../../src/nh/store.js';
+import { feedStatusView, NhStore } from '../../src/nh/store.js';
 import { createLogger } from '../../src/util/logger.js';
 import { nhSigns, nhUnplannedClosures, NOW } from '../fixtures.js';
 
@@ -41,7 +41,8 @@ describe('NhStore', () => {
     await s.store.refresh('closures_unplanned');
     const url = s.state.calls[0] as URL;
     expect(url.searchParams.get('closureType')).toBe('unplanned');
-    expect(url.searchParams.get('startDateTime')).toBe('2026-12-10T02:00:00');
+    // A day back: a closure that has run for hours must not fall out of the window.
+    expect(url.searchParams.get('startDateTime')).toBe('2026-12-09T08:00:00');
     expect(s.store.items('closures_unplanned')?.data.map((i) => i.id)).toEqual(['nh:NH-LANE']);
 
     s.state.status = 500;
@@ -83,5 +84,57 @@ describe('NhStore', () => {
     expect((s.state.calls[0] as URL).searchParams.has('bBox')).toBe(false);
     expect(store.signs()?.data).toHaveLength(2);
     expect(store.status().signs).toMatchObject({ loaded: true, national: true });
+  });
+
+  it('holds every feed back after a 429, not just the one that got it', async () => {
+    const s = setup();
+    const calls: string[] = [];
+    const logger = createLogger({ level: 'silent' });
+    const client = new NhClient({
+      subscriptionKey: 'k'.repeat(20),
+      logger,
+      fetch: (input) => {
+        calls.push(new URL(input instanceof Request ? input.url : input.toString()).pathname);
+        return Promise.resolve(
+          new Response('{}', { status: 429, headers: { 'retry-after': '120' } }),
+        );
+      },
+      now: () => s.clock.now,
+      sleep: () => Promise.resolve(),
+    });
+    const store = new NhStore({ client, logger, now: () => s.clock.now });
+    // All five feeds are due at startup. The first gets a 429 with Retry-After: 120.
+    store.start();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    store.stop();
+    expect(calls).toEqual(['/roads/v2.0/closures']);
+    expect(store.status().closures_unplanned?.lastError).toBe('rate_limited');
+    expect(store.status().signs?.lastAttempt).toBeUndefined();
+  });
+
+  it('flags a feed cut off at the page limit', async () => {
+    const s = setup();
+    let n = 0;
+    const logger = createLogger({ level: 'silent' });
+    const client = new NhClient({
+      subscriptionKey: 'k'.repeat(20),
+      logger,
+      fetch: () =>
+        Promise.resolve(
+          new Response(JSON.stringify(nhSigns()), {
+            headers: {
+              'x-next': `https://api.data.nationalhighways.co.uk/dvms/v1.0/vms?pageCursor=${++n}`,
+            },
+          }),
+        ),
+      now: () => s.clock.now,
+      sleep: () => Promise.resolve(),
+    });
+    const store = new NhStore({ client, logger, now: () => s.clock.now });
+    await store.refresh('signs');
+    expect(store.status().signs).toMatchObject({ loaded: true, truncated: true });
+    expect(feedStatusView(store.status().signs, s.clock.now, 'signs')).toMatchObject({
+      truncated: true,
+    });
   });
 });

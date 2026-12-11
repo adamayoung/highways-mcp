@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NhClient, NhError, nextUrl } from '../../src/nh/client.js';
+import { MAX_PAGES, NhClient, NhError, nextUrl } from '../../src/nh/client.js';
 import { createLogger } from '../../src/util/logger.js';
 
 function fake(pages: { body: unknown; next?: string; status?: number; retryAfter?: string }[]) {
@@ -86,5 +86,28 @@ describe('NhClient', () => {
     expect(error).toBeInstanceOf(NhError);
     expect(error.kind).toBe('rate_limited');
     expect(error.retryAfterMs).toBe(30_000);
+  });
+
+  it('says so when paging stops at the page limit', async () => {
+    // A feed that never runs out: every page points at another.
+    let n = 0;
+    const endless = {
+      seen: [],
+      fetch: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ page: ++n }), {
+            headers: {
+              'x-next': `https://api.data.nationalhighways.co.uk/roads/v2.0/closures?pageCursor=${n}`,
+            },
+          }),
+        ),
+    };
+    const { c } = client(endless);
+    const all = await c.fetchAll('roads/v2.0/closures', {});
+    expect(all.pages).toHaveLength(MAX_PAGES);
+    expect(all.truncated).toBe(true);
+
+    const whole = await client(fake([{ body: {} }])).c.fetchAll('x', {});
+    expect(whole.truncated).toBe(false);
   });
 });

@@ -10,7 +10,9 @@ Checked 2026-12-10. Base `https://api.data.nationalhighways.co.uk`.
   accepts a full URL (same host, https only) or a bare cursor. Page size isn't documented: log
   `pages` per feed on day one (`nh feed loaded` lines, and `get_data_status`).
 - Limit: 10 calls a minute per key; every page is a call. One queue, 6.5 s apart. 429 honours
-  `Retry-After` (default 60 s); 401/403 backs off 30 minutes.
+  `Retry-After` (default 60 s); 401/403 backs off 30 minutes. Both hold back every feed, since
+  they share the key. Paging stops at 60 pages; a feed cut off there shows `truncated` in
+  `get_data_status` (seen live 2026-12-11: 10 pages for planned closures, 5 for national signs).
 - Licence: OGL-style with NH amendments; must show "Powered by National Highways' Transport
   Data Feeds". No caching restriction, so polling and holding in memory is fine.
 - Accounts are deactivated after 12 months unused.
@@ -19,11 +21,16 @@ Checked 2026-12-10. Base `https://api.data.nationalhighways.co.uk`.
 
 | Feed                 | Endpoint                                                     | Every  | Window                                    |
 | -------------------- | ------------------------------------------------------------ | ------ | ----------------------------------------- |
-| `closures_unplanned` | `/roads/v2.0/closures?closureType=unplanned`                 | 5 min  | now-6h to now+2h                          |
-| `speed_unplanned`    | `/sma/v1.0/speedManagedAreas?speedRestrictionType=unplanned` | 5 min  | now-6h to now+2h                          |
+| `closures_unplanned` | `/roads/v2.0/closures?closureType=unplanned`                 | 5 min  | now-24h to now+2h                         |
+| `speed_unplanned`    | `/sma/v1.0/speedManagedAreas?speedRestrictionType=unplanned` | 5 min  | now-24h to now+2h                         |
 | `signs`              | `/dvms/v1.0/vms?bBox=minLat,minLon,maxLat,maxLon`            | 3 min  | box around home, or national every 10 min |
 | `closures_planned`   | `/roads/v2.0/closures?closureType=planned`                   | 30 min | now to now+14d                            |
 | `speed_planned`      | `/sma/v1.0/speedManagedAreas?speedRestrictionType=planned`   | 60 min | now to now+14d                            |
+
+The live feeds look back 24 hours, not 6: an unplanned record's published validity is its start
+plus 15 minutes (see Quirks), so if NH filters on that, a short window would drop a closure that
+has been running longer than the window. Not verified which way NH filters; if the wider window
+brings back incidents that are over, narrow it again.
 
 `startDateTime`/`endDateTime` are sent as UTC to the second with **no zone suffix**
 (`2026-12-10T08:00:00`, `nhDateTime` in `src/geo/time.ts`). Verified live on 2026-12-10: a

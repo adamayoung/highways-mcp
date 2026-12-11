@@ -65,6 +65,39 @@ describe('situationItems', () => {
 });
 
 describe('signs', () => {
+  it('reads text lines whatever shape they come in', () => {
+    const withLines = (textLine: unknown) => ({
+      D2Payload: {
+        vmsControllerStatus: [
+          {
+            vmsStatus: [
+              {
+                vmsStatus: {
+                  vmsMessage: [{ vmsMessage: { textLine } }],
+                  vmsStatusExtensionG: {
+                    externalIdentifier: 'A1/0001A',
+                    latitude: 52.6,
+                    longitude: -0.5,
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const shown = (textLine: unknown) => signs(withLines(textLine)).map((s) => s.text);
+    expect(shown(['QUEUE', 'AHEAD'])).toEqual(['QUEUE / AHEAD']);
+    expect(shown('FOG')).toEqual(['FOG']);
+    expect(shown([{ value: 'QUEUE' }, { values: [{ lang: 'en', value: 'AHEAD' }] }])).toEqual([
+      'QUEUE / AHEAD',
+    ]);
+    expect(shown([{ textLine: { textLine: 'SLOW' } }, { textLine: ['DOWN'] }])).toEqual([
+      'SLOW / DOWN',
+    ]);
+    expect(shown([])).toEqual([]);
+  });
+
   it('reads lit signs and drops blank ones', () => {
     const list = signs(nhSigns());
     expect(list.map((s) => [s.id, s.road, s.text])).toEqual([

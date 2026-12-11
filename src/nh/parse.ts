@@ -198,6 +198,31 @@ export function signText(lines: readonly string[]): string | undefined {
 }
 
 /**
+ * A sign's text lines, in order. Each `textLine` may be a string, a {value} or multilingual
+ * object, a list of any of those, or wrap another `textLine`: like the rest of NH's DATEX JSON,
+ * the nesting isn't to be trusted.
+ */
+function textLines(message: Json): string[] {
+  const out: string[] = [];
+  const read = (x: Json, depth: number): void => {
+    if (depth > 12 || x === undefined || x === null) return;
+    if (Array.isArray(x)) {
+      for (const v of x as Json[]) read(v, depth + 1);
+      return;
+    }
+    const nested = objectsWith(x, 'textLine');
+    if (nested.length > 0) {
+      for (const o of nested) read(o.textLine, depth + 1);
+      return;
+    }
+    const line = text(x);
+    if (line !== undefined) out.push(line);
+  };
+  for (const holder of objectsWith(message, 'textLine')) read(holder.textLine, 0);
+  return out;
+}
+
+/**
  * Signs from DVMS. A sign showing nothing has no message and is dropped. Text only: NH doesn't
  * publish pictograms, and leaves some instructional messages out by design.
  */
@@ -207,10 +232,7 @@ export function signs(body: Json): Sign[] {
     const entries = list(controller.vmsStatus);
     entries.forEach((entry, index) => {
       try {
-        const lines = findAll(findFirst(entry, 'vmsMessage') ?? entry, 'textLine').filter(
-          (l): l is string => typeof l === 'string' && l.trim() !== '',
-        );
-        const shown = signText(lines);
+        const shown = signText(textLines(findFirst(entry, 'vmsMessage') ?? entry));
         if (shown === undefined) return;
         const lat =
           number(findFirst(entry, 'latitude')) ?? number(findFirst(controller, 'latitude'));
