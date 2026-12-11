@@ -1,5 +1,6 @@
 import { HOUR_MS } from '../geo/time.js';
 import { distanceMiles, distanceToLineMiles, type Point } from '../geo/geo.js';
+import { baseRoad } from './roads.js';
 import type { TrafficItem } from './types.js';
 
 /** Same place: within about 300 m. */
@@ -69,4 +70,47 @@ export function dedupeItems(items: readonly TrafficItem[]): TrafficItem[] {
     out.push(...kept);
   }
   return out;
+}
+
+function timesOverlap(a: TrafficItem, b: TrafficItem): boolean {
+  return (
+    (a.starts ?? Number.NEGATIVE_INFINITY) <= (b.ends ?? Number.POSITIVE_INFINITY) &&
+    (b.starts ?? Number.NEGATIVE_INFINITY) <= (a.ends ?? Number.POSITIVE_INFINITY)
+  );
+}
+
+/** Does `lower` override `limit`: the same stretch, carriageway and time, at a lower speed? */
+function overrides(lower: TrafficItem, limit: TrafficItem): boolean {
+  if (lower === limit || lower.kind !== 'speed_limit') return false;
+  if (lower.speedLimitMph === undefined || limit.speedLimitMph === undefined) return false;
+  // Equal limits: the live (unplanned) one stands for both.
+  const slower =
+    lower.speedLimitMph < limit.speedLimitMph ||
+    (lower.speedLimitMph === limit.speedLimitMph &&
+      lower.planned !== true &&
+      limit.planned === true);
+  if (!slower) return false;
+  if (lower.road === undefined || limit.road === undefined) return false;
+  if (baseRoad(lower.road) !== baseRoad(limit.road)) return false;
+  const directions = [lower.direction, limit.direction];
+  if (
+    !directions.includes(undefined) &&
+    !directions.includes('both') &&
+    lower.direction !== limit.direction
+  )
+    return false;
+  return timesOverlap(lower, limit) && coveredBy(limit.points, lower.points);
+}
+
+/**
+ * A planned and an unplanned speed limit on the same stretch at once: drivers get the lower one,
+ * so list only that. A limit is dropped only where the lower one covers all of it, so a
+ * neighbouring stretch at another speed stays.
+ */
+export function keepLowerSpeedLimits<T extends TrafficItem>(items: readonly T[]): T[] {
+  const limits = items.filter((i) => i.kind === 'speed_limit');
+  if (limits.length < 2) return [...items];
+  return items.filter(
+    (item) => item.kind !== 'speed_limit' || !limits.some((other) => overrides(other, item)),
+  );
 }

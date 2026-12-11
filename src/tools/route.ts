@@ -122,9 +122,23 @@ async function planJourney(context: ToolContext, args: JourneyArgs): Promise<Jou
     departAt: departure,
     bufferMinutes: args.bufferMinutes,
   });
-  const start = route.departure ?? departure ?? now;
+  const start = departureOf(route, { arriveAt, departAt: departure }, now);
   const end = route.arrival ?? start + route.travelSeconds * 1000;
   return { from, to, route, routeAsOf: cached.asOf, travel, start, end };
+}
+
+/**
+ * When the trip leaves. TomTom normally says; without its departure time, an arriveBy trip
+ * leaves the travel time before the arrival, not now.
+ */
+function departureOf(
+  route: RouteResult,
+  when: { arriveAt?: number; departAt?: number },
+  now: number,
+): number {
+  if (route.departure !== undefined) return route.departure;
+  if (when.arriveAt !== undefined) return when.arriveAt - route.travelSeconds * 1000;
+  return when.departAt ?? now;
 }
 
 /**
@@ -138,7 +152,7 @@ function travelView(
   when: { arriveAt?: number; departAt?: number; bufferMinutes: number },
 ) {
   const now = context.now();
-  const departure = route.departure ?? when.departAt ?? now;
+  const departure = departureOf(route, when, now);
   const live = departure - now <= LIVE_WINDOW_MS;
   const liveExtraSeconds =
     when.arriveAt !== undefined &&

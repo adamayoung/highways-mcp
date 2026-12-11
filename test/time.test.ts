@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { londonIso, parseUserTime } from '../src/geo/time.js';
+import { londonIso, parseInstant, parseUserTime } from '../src/geo/time.js';
 import { isOvernight, windowFor } from '../src/tools/closures.js';
 
 const SUMMER = Date.parse('2026-07-01T10:00:00Z'); // 11:00 BST
@@ -13,6 +13,13 @@ describe('UK time', () => {
     expect(parseUserTime('25:00', 0)).toBeUndefined();
     expect(parseUserTime('soon', 0)).toBeUndefined();
     expect(londonIso(SUMMER)).toBe('2026-07-01T11:00:00+01:00');
+  });
+
+  it('reads upstream times without a zone as UTC, whatever the server zone', () => {
+    expect(parseInstant('2026-07-02T09:30:00')).toBe(Date.parse('2026-07-02T09:30:00Z'));
+    expect(parseInstant('2026-07-02T09:30:00.250')).toBe(Date.parse('2026-07-02T09:30:00.250Z'));
+    expect(parseInstant('2026-07-02T09:30:00+01:00')).toBe(Date.parse('2026-07-02T08:30:00Z'));
+    expect(parseInstant('garbage')).toBeUndefined();
   });
 
   it('works out "tonight" and "tomorrow" in UK time', () => {

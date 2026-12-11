@@ -1,4 +1,6 @@
 import { bearing, headingGap, lineToLineMiles } from '../geo/geo.js';
+import { keepLowerSpeedLimits } from './dedupe.js';
+import { baseRoad } from './roads.js';
 import {
   type Direction,
   NH_SOURCE,
@@ -23,7 +25,9 @@ function timesOverlap(a: TrafficItem, b: TrafficItem): boolean {
 function samePlace(a: TrafficItem, b: TrafficItem): boolean {
   return (
     a.road !== undefined &&
-    a.road === b.road &&
+    b.road !== undefined &&
+    // A1 and A1(M) are named either way by the two sources for the same stretch.
+    baseRoad(a.road) === baseRoad(b.road) &&
     lineToLineMiles(a.points, b.points) <= SAME_PLACE_MILES &&
     timesOverlap(a, b)
   );
@@ -72,7 +76,8 @@ function compatible(tomtom: TrafficItem, nh: TrafficItem): boolean {
  * Merge TomTom and National Highways items describing the same event. NH wins on what is
  * closed, lanes and planned times; TomTom adds the live delay and its severity. A TomTom jam on
  * the same stretch as an NH closure stays separate, with `relatedTo` naming the closure. Items
- * on opposite carriageways are never merged or linked.
+ * on opposite carriageways are never merged or linked. Where NH has two speed limits on one
+ * stretch at once (a planned and an unplanned one), only the lower is kept.
  *
  * Done per answer, in memory, and never stored (TomTom terms 11.6.1).
  */
@@ -80,7 +85,7 @@ export function mergeItems(
   nh: readonly TrafficItem[],
   tomtom: readonly TrafficItem[],
 ): TrafficItem[] {
-  const merged = nh.map((item) => ({ ...item, sources: [...item.sources] }));
+  const merged = keepLowerSpeedLimits(nh).map((item) => ({ ...item, sources: [...item.sources] }));
   const out: TrafficItem[] = [];
   for (const t of tomtom) {
     const match = merged.find((n) => compatible(t, n) && samePlace(t, n) && sameCarriageway(t, n));

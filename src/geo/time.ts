@@ -94,10 +94,16 @@ export function parseUserTime(text: string, now: number): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-/** Milliseconds for an upstream timestamp, or undefined. */
+/**
+ * Milliseconds for an upstream timestamp, or undefined. A date-time with no zone is read as UTC,
+ * not in the server's own time zone: it's the form we send National Highways, and the answer
+ * must not depend on where the server runs.
+ */
 export function parseInstant(text: string | undefined | null): number | undefined {
   if (text === undefined || text === null || text === '') return undefined;
-  const ms = Date.parse(text);
+  const trimmed = text.trim();
+  const zoneless = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(trimmed);
+  const ms = Date.parse(zoneless ? `${trimmed}Z` : trimmed);
   return Number.isNaN(ms) ? undefined : ms;
 }
 
