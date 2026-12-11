@@ -38,8 +38,11 @@ requests a day (about 22% of the month) and ~14 routes (2%).
   (`lengthInMeters`, `delayInSeconds`, named enums, already accepted).
 - Calculate Route v1: `GET /routing/1/calculateRoute/{lat,lon:lat,lon}/json?key&traffic=true`
   `&travelMode=car&routeType=fastest&computeTravelTimeFor=all&sectionType=traffic`
-  `&routeRepresentation=polyline` plus `departAt` (or `now`) or `arriveAt` (RFC 3339). A 400 is
-  treated as "no route".
+  `&routeRepresentation=polyline` plus `departAt` (or `now`) or `arriveAt` (RFC 3339). A 400
+  whose `detailedError.code` is `NO_ROUTE_FOUND` or `MAP_MATCHING_FAILURE` is "no route"; any
+  other 400 is our request being wrong (`TomTomError('rejected')`), and the code is logged, never
+  TomTom's text. A 200 with an empty `routes` list is "no route" too; one we can't read is
+  `upstream`.
 - Copyrights v2: `GET /map/2/copyrights/caption.json?key` -> `copyrightsCaption`.
 
 ## Unknowns to check on the first live calls

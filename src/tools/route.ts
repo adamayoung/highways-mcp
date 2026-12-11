@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { boxAreaKm2, boxOf, distanceToLineMiles, thin } from '../geo/geo.js';
+import { boxAreaKm2, boxOf, distanceToLineMiles, inBox, thin } from '../geo/geo.js';
 import { HOUR_MS, londonClock, londonIso, MINUTE_MS } from '../geo/time.js';
 import { MAX_BOX_KM2, TomTomUnavailable } from '../tomtom/source.js';
 import { TomTomError } from '../tomtom/client.js';
@@ -13,8 +13,11 @@ import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import {
   attributions,
   describeItem,
+  happensDuring,
   itemView,
+  LIVE_WINDOW_MS,
   minutesAgo,
+  nhAnswered,
   nhItems,
   placeInput,
   placeView,
@@ -27,8 +30,6 @@ import {
 } from './shared.js';
 import type { ToolModule } from './types.js';
 
-/** Live traffic only says something about trips starting this soon. */
-const LIVE_WINDOW_MS = 2 * HOUR_MS;
 /** Route points kept for corridor tests. */
 const MAX_ROUTE_POINTS = 600;
 const MAX_ON_ROUTE = 15;
@@ -158,6 +159,15 @@ function travelView(
       leaveBy: londonIso(leaveBy),
       arriveBy: londonIso(when.arriveAt),
       bufferMinutes: when.bufferMinutes,
+      // Too late to leave by then: say so, and when leaving now would get there.
+      ...(leaveBy < now
+        ? {
+            leaveByPassed: true,
+            arriveAroundIfLeavingNow: londonIso(
+              now + (route.travelSeconds + liveExtraSeconds) * 1000,
+            ),
+          }
+        : {}),
       basis: live
         ? 'TomTom route for the arrival time, with live traffic now'
         : 'TomTom route based on typical traffic for that time',
@@ -179,6 +189,16 @@ function travelSentence(travel: ReturnType<typeof travelView>): string {
     travel.trafficDelayMinutes > 0 ? ` (${travel.trafficDelayMinutes} min of traffic delay)` : '';
   const head = `${travel.durationMinutes} min, ${travel.distanceMiles} miles${slower}.`;
   if ('leaveBy' in travel && travel.leaveBy !== undefined && travel.arriveBy !== undefined) {
+    if (travel.arriveAroundIfLeavingNow !== undefined) {
+      const late = travel.arriveAroundIfLeavingNow > travel.arriveBy;
+      return (
+        `${head} The time to leave by (${travel.leaveBy.slice(11, 16)}) has passed. Leaving now gets ` +
+        `you there around ${travel.arriveAroundIfLeavingNow.slice(11, 16)}, ` +
+        (late
+          ? `after ${travel.arriveBy.slice(11, 16)}.`
+          : `before ${travel.arriveBy.slice(11, 16)} but with less than the ${travel.bufferMinutes} min of slack.`)
+      );
+    }
     return `${head} Leave by ${travel.leaveBy.slice(11, 16)} to arrive ${travel.arriveBy.slice(11, 16)}.`;
   }
   if ('arriveAround' in travel && travel.arriveAround !== undefined) {
@@ -187,11 +207,24 @@ function travelSentence(travel: ReturnType<typeof travelView>): string {
   return head;
 }
 
-function overlaps(item: TrafficItem, start: number, end: number): boolean {
-  return (
-    (item.starts ?? Number.NEGATIVE_INFINITY) <= end &&
-    (item.ends ?? Number.POSITIVE_INFINITY) >= start
-  );
+const ROUTE_NH_FEEDS = [
+  'closures_unplanned',
+  'speed_unplanned',
+  'closures_planned',
+  'speed_planned',
+] as const;
+
+/** What "no items" means, given which sources were actually checked: never a false all-clear. */
+function nothingText(checked: { liveTrip: boolean; tomtom: boolean; nh: boolean }): string {
+  if (!checked.liveTrip) {
+    return checked.nh
+      ? 'No planned closures on the route at that time.'
+      : 'Planned closures could not be checked.';
+  }
+  if (checked.tomtom) return 'Nothing reported on the route.';
+  return checked.nh
+    ? 'Nothing reported on National Highways roads on the route, but live incidents on other roads could not be checked.'
+    : 'Incidents on the route could not be checked.';
 }
 
 function signView(context: ToolContext, sign: Sign) {
@@ -217,9 +250,10 @@ export const routeTools: ToolModule = {
           'How a drive looks: "how\'s my drive to Peterborough for 9:30?", "anything on the way to ' +
           'Leicester?". Gives the journey time with traffic, a leave-by time (with arriveBy), and ' +
           'everything on the route: live incidents (TomTom), closures, speed limits and gantry ' +
-          'signs (National Highways), plus planned closures later today. Use one call per ' +
-          'journey; get_travel_time is the cheaper choice when only the time matters. Costs 1 ' +
-          'TomTom route and 1 incidents request.',
+          'signs (National Highways), plus planned closures later today. For a trip more than two ' +
+          'hours away only planned closures are checked: what is happening now will have changed. ' +
+          'Use one call per journey; get_travel_time is the cheaper choice when only the time ' +
+          'matters. Costs 1 TomTom route and, for a trip within two hours, 1 incidents request.',
         inputSchema: journeyFields,
         annotations: READ_ONLY,
       },
@@ -230,11 +264,17 @@ export const routeTools: ToolModule = {
           const line = thin(journey.route.points, MAX_ROUTE_POINTS);
           const notes: string[] = [];
 
-          // TomTom incidents in the route's box, unless it's bigger than TomTom allows.
+          // TomTom incidents in the route's box, unless it's bigger than TomTom allows. They are
+          // what's happening now, so a trip later on doesn't spend a request on them.
           let tomtomItems: TrafficItem[] = [];
           let usedTomTomIncidents = false;
+          const liveTrip = journey.start - now <= LIVE_WINDOW_MS;
           const box = boxOf(line, ROUTE_BOX_MILES);
-          if (box !== undefined && boxAreaKm2(box) <= MAX_BOX_KM2) {
+          if (!liveTrip) {
+            notes.push(
+              'This trip is more than two hours away, so incidents happening now are left out; planned closures for that time are included.',
+            );
+          } else if (box !== undefined && boxAreaKm2(box) <= MAX_BOX_KM2) {
             try {
               const cached = await context.tomtom.incidents(box, false);
               usedTomTomIncidents = true;
@@ -254,20 +294,16 @@ export const routeTools: ToolModule = {
             );
           }
 
-          const nh = nhItems(context, [
-            'closures_unplanned',
-            'speed_unplanned',
-            'closures_planned',
-            'speed_planned',
-          ]);
+          const nh = nhItems(context, ROUTE_NH_FEEDS);
+          const nhLoaded = nhAnswered(nh, ROUTE_NH_FEEDS.length);
           if (!context.nh.configured)
             notes.push('National Highways data is not set up on this server.');
           else if (nh.missing.length > 0)
             notes.push('Some National Highways data is still loading.');
           const nhOnRoute = nh.items.filter((i) => alongRoute(i, line));
-          const during = nhOnRoute.filter((i) => overlaps(i, journey.start, journey.end));
-          const items = mergeItems(during, tomtomItems)
-            .filter((i) => overlaps(i, journey.start, journey.end))
+          const duringTrip = (i: TrafficItem) => happensDuring(i, journey.start, journey.end, now);
+          const items = mergeItems(nhOnRoute.filter(duringTrip), tomtomItems)
+            .filter(duringTrip)
             .sort(byImpact);
           const laterEnd = Math.max(journey.end, now) + 24 * HOUR_MS;
           const plannedLater = nhOnRoute
@@ -279,7 +315,17 @@ export const routeTools: ToolModule = {
             )
             .sort((a, b) => (a.starts ?? 0) - (b.starts ?? 0));
 
-          const signs = (context.nh.signs()?.data ?? [])
+          // Signs say what is showing now, so they only belong on a trip starting soon.
+          const signSnapshot = liveTrip ? context.nh.signs() : undefined;
+          if (
+            signSnapshot?.box !== undefined &&
+            !line.every((p) => inBox(p, signSnapshot.box as NonNullable<typeof signSnapshot.box>))
+          ) {
+            notes.push(
+              'This server only holds motorway signs for one area, and part of this route is outside it, so signs there are missing.',
+            );
+          }
+          const signs = (signSnapshot?.data ?? [])
             .filter(
               (s) =>
                 distanceToLineMiles(s.point, line) <= SIGN_MILES &&
@@ -290,7 +336,9 @@ export const routeTools: ToolModule = {
 
           const summary = [
             travelSentence(journey.travel),
-            items.length === 0 ? 'Nothing reported on the route.' : summariseItems(items, 2),
+            items.length > 0
+              ? summariseItems(items, 2)
+              : nothingText({ liveTrip, tomtom: usedTomTomIncidents, nh: nhLoaded }),
             plannedLater.length > 0
               ? `Planned later: ${describeItem(plannedLater[0] as TrafficItem)}, from ${londonClock(plannedLater[0]?.starts ?? 0)}.`
               : '',

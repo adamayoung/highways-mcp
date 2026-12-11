@@ -197,6 +197,12 @@ export function routeResult(body: unknown): RouteResult | undefined {
   };
 }
 
+/** A well-formed Calculate Route answer that holds no routes. */
+export function hasNoRoutes(body: unknown): boolean {
+  const routes = RouteAnswer.safeParse(body).data?.routes;
+  return Array.isArray(routes) && routes.length === 0;
+}
+
 /** The attribution text from the Copyrights API, or undefined. */
 export function copyrightsCaption(body: unknown): string | undefined {
   const caption = CopyrightsCaption.safeParse(body).data?.copyrightsCaption;

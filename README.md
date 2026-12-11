@@ -49,6 +49,11 @@ set, a call with no place (or no `from`) uses it and answers call it "home"; whe
 server instructions tell the assistant to pass the user's location every time. Times without an offset are UK time; `"09:30"`
 means today. Every answer carries its attribution lines and how old each item is.
 
+What's happening now (TomTom incidents, unplanned National Highways records, signs) only counts
+for a trip or window starting within two hours: `route_check` for a later trip checks planned
+closures only and makes no incidents request. "Nothing reported" is only said when a source was
+actually checked; otherwise the answer says what couldn't be.
+
 ## Running locally
 
 ```sh

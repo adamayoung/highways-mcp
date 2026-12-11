@@ -7,13 +7,14 @@ import { byImpact } from '../traffic/impact.js';
 import { mergeItems } from '../traffic/merge.js';
 import { roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
-import { jsonResult, READ_ONLY, runTool } from './result.js';
+import { jsonResult, NoSourceError, READ_ONLY, runTool } from './result.js';
 import {
   attributions,
   categoryInput,
   distanceTo,
   itemView,
   near,
+  nhAnswered,
   nhItems,
   placeFields,
   placeView,
@@ -24,6 +25,7 @@ import {
 import type { ToolModule } from './types.js';
 
 const MAX_ITEMS = 25;
+const NH_FEEDS = ['closures_unplanned', 'speed_unplanned', 'closures_planned'] as const;
 
 export const incidentTools: ToolModule = {
   name: 'incidents',
@@ -86,17 +88,18 @@ export const incidentTools: ToolModule = {
             );
           }
 
-          const nh = nhItems(context, [
-            'closures_unplanned',
-            'speed_unplanned',
-            'closures_planned',
-          ]);
+          const nh = nhItems(context, NH_FEEDS);
+          const usedNh = nhAnswered(nh, NH_FEEDS.length);
+          // "Nothing reported" from no source at all would read as an all-clear.
+          if (!usedTomTom && !usedNh) throw new NoSourceError();
           if (nh.missing.length > 0 && context.nh.configured)
             notes.push('Some National Highways data is still loading.');
+          // Not over yet (the snapshot is only pruned when a feed reloads), and, unless planned
+          // works were asked for, already started.
           const nhNear = near(nh.items, place, args.radiusMiles).filter(
             (i) =>
-              i.planned !== true ||
-              (args.includePlanned ? (i.ends ?? Infinity) >= now : (i.starts ?? 0) <= now),
+              (i.ends ?? Infinity) >= now &&
+              (i.planned !== true || args.includePlanned || (i.starts ?? 0) <= now),
           );
 
           let items = mergeItems(nhNear, tomtom);
@@ -111,7 +114,9 @@ export const incidentTools: ToolModule = {
           const where = `${args.road === undefined ? '' : `on the ${args.road} `}within ${args.radiusMiles} miles`;
           const summary =
             items.length === 0
-              ? `Nothing reported ${where}.`
+              ? usedTomTom
+                ? `Nothing reported ${where}.`
+                : `Nothing reported by National Highways ${where}, but TomTom could not be checked, so local roads are unknown.`
               : `${items.length} ${items.length === 1 ? 'item' : 'items'} ${where}, biggest first. ${summariseItems(items)}`;
 
           return jsonResult(

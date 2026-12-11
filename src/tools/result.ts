@@ -40,6 +40,14 @@ export class ToolInputError extends Error {
   }
 }
 
+/** No source could be asked, so there is nothing to answer with: not the same as "all clear". */
+export class NoSourceError extends Error {
+  constructor() {
+    super('no traffic source answered');
+    this.name = 'NoSourceError';
+  }
+}
+
 /**
  * Runs a tool body and maps failures to tool errors in one place. Messages are ours, never
  * upstream text, and say what the model can do next.
@@ -53,6 +61,12 @@ export async function runTool(
     return await body();
   } catch (error) {
     if (error instanceof ToolInputError) return errorResult(error.message, error.kind);
+    if (error instanceof NoSourceError) {
+      return errorResult(
+        'Neither TomTom nor National Highways could be checked just now, so this is not an all-clear. Try again in a minute; get_data_status shows what is wrong.',
+        'upstream',
+      );
+    }
     if (error instanceof LocationError) {
       return errorResult(error.message, error.kind === 'upstream' ? 'upstream' : error.kind);
     }
@@ -80,7 +94,9 @@ export async function runTool(
           ? "TomTom refused this server's key (or its monthly allowance is used up). Travel times are unavailable; National Highways tools still work."
           : error.kind === 'rate_limited'
             ? 'TomTom is busy. Try again in a few seconds.'
-            : 'TomTom is not answering right now. Try again in a minute.',
+            : error.kind === 'rejected'
+              ? 'TomTom could not work with that request. Check the places and the time; sending the same thing again will not help.'
+              : 'TomTom is not answering right now. Try again in a minute.',
         error.kind === 'rate_limited' ? 'rate_limited' : 'upstream',
       );
     }

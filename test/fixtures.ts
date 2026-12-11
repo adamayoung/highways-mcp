@@ -181,6 +181,8 @@ export interface FakeTomTom {
   /** Cache-Control sent with every answer (undefined: none). */
   cacheControl?: string;
   status?: number;
+  /** The body sent with `status` (default: an error with text that must never be passed on). */
+  errorBody?: unknown;
   route: unknown;
   incidents: unknown;
 }
@@ -199,7 +201,9 @@ export function fakeTomTom(fallback: typeof globalThis.fetch): FakeTomTom {
       const headers: Record<string, string> =
         fake.cacheControl === undefined ? {} : { 'Cache-Control': fake.cacheControl };
       if (fake.status !== undefined)
-        return Promise.resolve(json({ error: 'upstream says no: SECRET-DETAIL' }, fake.status));
+        return Promise.resolve(
+          json(fake.errorBody ?? { error: 'upstream says no: SECRET-DETAIL' }, fake.status),
+        );
       if (url.pathname.startsWith('/traffic/services/5/incidentDetails')) {
         return Promise.resolve(json(fake.incidents, 200, headers));
       }
@@ -305,7 +309,10 @@ export function nhUnplannedClosures() {
   ]);
 }
 
-/** Planned closures: overnight full closures of the A47 starting tonight, and one far away. */
+/**
+ * Planned closures: an overnight full closure of the A47 tonight, and one far away. Like live NH
+ * data, each night is its own record.
+ */
 export function nhPlannedClosures() {
   return situations([
     closureRecord({
@@ -318,7 +325,7 @@ export function nhPlannedClosures() {
       direction: 'both',
       posList: '52.6 -0.45 52.6 -0.4',
       start: '2026-12-10T20:00:00Z',
-      end: '2026-12-13T06:00:00Z',
+      end: '2026-12-11T06:00:00Z',
       status: 'planned',
     }),
     closureRecord({

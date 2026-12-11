@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { distanceMiles } from '../geo/geo.js';
+import { boxAround, boxesOverlap, distanceMiles, inBox } from '../geo/geo.js';
 import { londonIso } from '../geo/time.js';
 import { NhDataError } from '../nh/store.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
-import { jsonResult, READ_ONLY, runTool } from './result.js';
+import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import {
   attributions,
   directionInput,
@@ -77,6 +77,21 @@ export const signTools: ToolModule = {
               ),
             );
           }
+          // With a box set, only part of the network is held: an empty list from outside it
+          // must not read as "nothing showing".
+          const held = snapshot.box;
+          const asked = place === undefined ? undefined : boxAround(place, args.radiusMiles);
+          if (held !== undefined && asked !== undefined && !boxesOverlap(asked, held)) {
+            throw new ToolInputError(
+              'not_found',
+              'This server only holds motorway signs for one area, and that place is outside it. Signs there are not available.',
+            );
+          }
+          const partial =
+            held !== undefined &&
+            (asked === undefined ||
+              !inBox({ lat: asked.minLat, lon: asked.minLon }, held) ||
+              !inBox({ lat: asked.maxLat, lon: asked.maxLon }, held));
           signs.sort(
             (a, b) =>
               (b.sign.setAt ?? 0) - (a.sign.setAt ?? 0) || a.sign.id.localeCompare(b.sign.id),
@@ -100,7 +115,9 @@ export const signTools: ToolModule = {
                   : { distanceMiles: Math.round(distance * 10) / 10 }),
               })),
               ...(signs.length > MAX_SIGNS ? { more: signs.length - MAX_SIGNS } : {}),
-              note: NOTE,
+              note: partial
+                ? `${NOTE} This server only holds signs for one area, so signs outside it are missing.`
+                : NOTE,
               dataAsOf: londonIso(snapshot.asOf),
               attribution: await attributions(context, { tomtom: false, nh: true }),
             },

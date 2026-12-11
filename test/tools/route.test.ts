@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tomtomRoute } from '../fixtures.js';
+import { StaticNhSource } from '../../src/nh/store.js';
 import { audits, connect } from './harness.js';
 
 const TO = { postcode: 'TT9 9ZZ' };
@@ -141,6 +142,67 @@ describe('route_check', () => {
     const { text, isError } = await t.call('get_travel_time', { to: TO });
     expect(isError).toBe(true);
     expect(text).toMatch(/no driving route/);
+
+    // TomTom's own "no route" codes on a 400 mean the same.
+    t.tomtom.status = 400;
+    t.tomtom.errorBody = { detailedError: { code: 'NO_ROUTE_FOUND', message: 'SECRET-DETAIL' } };
+    t.clock.now += 1;
+    expect((await t.call('get_travel_time', { to: TO })).text).toMatch(/no driving route/);
+  });
+
+  it('does not blame the places for a rejected request or an unreadable answer', async () => {
+    const t = await connect();
+    t.tomtom.status = 400;
+    t.tomtom.errorBody = { detailedError: { code: 'BAD_INPUT', message: 'SECRET-DETAIL' } };
+    const rejected = await t.call('get_travel_time', { to: TO });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.text).toMatch(/could not work with that request/);
+    expect(rejected.text).not.toMatch(/no driving route|SECRET-DETAIL/);
+
+    const odd = await connect();
+    odd.tomtom.route = { routes: [{ summary: 'not what we expect' }] };
+    const unreadable = await odd.call('get_travel_time', { to: TO });
+    expect(unreadable.isError).toBe(true);
+    expect(unreadable.text).toMatch(/TomTom is not answering/);
+  });
+
+  it('says when the time to leave by has already passed', async () => {
+    // 08:00 now, a 38-minute drive, to arrive by 08:20: leave-by was 07:32.
+    const t = await connect();
+    t.tomtom.route = tomtomRoute({
+      departureTime: '2026-12-10T07:42:00+00:00',
+      arrivalTime: '2026-12-10T08:20:00+00:00',
+    });
+    const { data } = await t.call('get_travel_time', { to: TO, arriveBy: '08:20' });
+    expect(data.travel.leaveByPassed).toBe(true);
+    expect(data.travel.arriveAroundIfLeavingNow > data.travel.arriveBy).toBe(true);
+    expect(data.summary).toMatch(
+      /has passed\. Leaving now gets you there around \d\d:\d\d, after 08:20\./,
+    );
+    expect(data.summary).not.toMatch(/Leave by/);
+  });
+
+  it('leaves out what is happening now for a trip more than two hours away', async () => {
+    const t = await connect();
+    t.tomtom.route = tomtomRoute({
+      departureTime: '2026-12-11T09:00:00+00:00',
+      arrivalTime: '2026-12-11T09:38:00+00:00',
+    });
+    const { data } = await t.call('route_check', { to: TO, departAt: '2026-12-11T09:00' });
+    // No incidents request: today's queue and today's unplanned lane closure say nothing about
+    // tomorrow, and neither do the signs.
+    expect(t.tomtom.calls.map((u) => u.pathname.split('/')[1])).toEqual(['routing', 'map']);
+    expect(data.onRoute).toEqual([]);
+    expect(data.signs).toEqual([]);
+    expect(data.summary).toContain('No planned closures on the route at that time.');
+    expect(data.notes.join(' ')).toMatch(/more than two hours away/);
+  });
+
+  it('does not call the route clear when incidents could not be checked', async () => {
+    const t = await connect({ dailyIncidents: 0, nh: new StaticNhSource({}) });
+    const { data } = await t.call('route_check', { to: TO });
+    expect(data.summary).toContain('Incidents on the route could not be checked.');
+    expect(data.summary).not.toMatch(/Nothing reported/);
   });
 });
 

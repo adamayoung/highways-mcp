@@ -100,6 +100,8 @@ export interface FeedStatus {
 export interface FeedSnapshot<T> {
   data: T[];
   asOf: number;
+  /** Signs only: the area they were pulled for. Undefined means the whole network. */
+  box?: BBox;
 }
 
 /** Thrown by tools while the feeds they need haven't loaded. */
@@ -228,10 +230,12 @@ export class NhStore implements NhSource {
     if (client === undefined || !this.#enabled(feed)) return;
     const spec = SPECS[feed];
     const started = this.#now();
+    // The box as it is now: setBox can change it while this pull is still running.
+    const box = this.#box;
     const status: FeedStatus = (this.#status[feed] ??= { loaded: false });
     status.lastAttempt = started;
     try {
-      const { pages } = await client.fetchAll(spec.path, spec.params(started, this.#box));
+      const { pages } = await client.fetchAll(spec.path, spec.params(started, box));
       const now = this.#now();
       const data: { id: string }[] =
         feed === 'signs'
@@ -243,8 +247,9 @@ export class NhStore implements NhSource {
                 ),
               ),
             );
-      this.#feeds[feed] = { data, asOf: now };
-      if (feed === 'signs') status.national = this.#box === undefined;
+      this.#feeds[feed] =
+        feed === 'signs' && box !== undefined ? { data, asOf: now, box } : { data, asOf: now };
+      if (feed === 'signs') status.national = box === undefined;
       Object.assign(status, {
         loaded: true,
         lastSuccess: now,

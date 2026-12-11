@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { londonIso, parseUserTime } from '../src/geo/time.js';
-import { nightsOf, windowFor } from '../src/tools/closures.js';
+import { isOvernight, windowFor } from '../src/tools/closures.js';
 
 const SUMMER = Date.parse('2026-07-01T10:00:00Z'); // 11:00 BST
 
@@ -29,25 +29,20 @@ describe('UK time', () => {
     expect(windowFor('tomorrow', SUMMER).start).toBe(Date.parse('2026-07-01T23:00:00Z'));
   });
 
-  it('lists the nights of an overnight run, and not a daytime one', () => {
-    const base = { id: 'x', sources: [], kind: 'closure', severity: 'closed', points: [] } as const;
-    expect(
-      nightsOf({
-        ...base,
-        sources: [],
-        points: [],
-        starts: Date.parse('2026-12-14T20:00:00Z'),
-        ends: Date.parse('2026-12-16T06:00:00Z'),
-      }),
-    ).toEqual({ overnight: true, nights: ['2026-12-14', '2026-12-15'] });
-    expect(
-      nightsOf({
-        ...base,
-        sources: [],
-        points: [],
-        starts: Date.parse('2026-12-14T09:00:00Z'),
-        ends: Date.parse('2026-12-14T15:00:00Z'),
-      }),
-    ).toEqual({ overnight: false });
+  it('marks one night of works as overnight, but not a daytime or a several-day closure', () => {
+    const item = (starts: string, ends: string) => ({
+      id: 'x',
+      sources: [],
+      kind: 'closure' as const,
+      severity: 'closed' as const,
+      points: [],
+      starts: Date.parse(starts),
+      ends: Date.parse(ends),
+    });
+    expect(isOvernight(item('2026-12-14T20:00:00Z', '2026-12-15T06:00:00Z'))).toBe(true);
+    expect(isOvernight(item('2026-12-14T09:00:00Z', '2026-12-14T15:00:00Z'))).toBe(false);
+    // Friday 21:00 to Monday 06:00 is a weekend closure, not three nights: NH lists each night
+    // of overnight works as its own record.
+    expect(isOvernight(item('2026-12-11T21:00:00Z', '2026-12-14T06:00:00Z'))).toBe(false);
   });
 });

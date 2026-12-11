@@ -5,7 +5,13 @@ import type { Logger } from '../util/logger.js';
 import { type BudgetStatus, type TomTomApi, TomTomBudget } from './budget.js';
 import { type Cached, MaxAgeCache } from './cache.js';
 import { type RouteQuery, TomTomClient, TomTomError } from './client.js';
-import { copyrightsCaption, incidentItems, type RouteResult, routeResult } from './parse.js';
+import {
+  copyrightsCaption,
+  hasNoRoutes,
+  incidentItems,
+  type RouteResult,
+  routeResult,
+} from './parse.js';
 
 /** TomTom's largest Incident Details box. */
 export const MAX_BOX_KM2 = 10_000;
@@ -139,7 +145,13 @@ export class TomTomService implements TomTomSource {
       this.#spend('routing');
       try {
         const loaded = await this.#tracked(client.route(query));
-        return { value: routeResult(loaded.value), maxAgeMs: loaded.maxAgeMs };
+        const value = routeResult(loaded.value);
+        // An answer with routes we can't read is TomTom's (or our parser's) problem, not "no
+        // route": only an empty list means there is none.
+        if (value === undefined && !hasNoRoutes(loaded.value)) {
+          throw new TomTomError('upstream', 'TomTom sent a route we could not read');
+        }
+        return { value, maxAgeMs: loaded.maxAgeMs };
       } catch (error) {
         if (error instanceof TomTomError && error.kind === 'no_route') return { value: undefined };
         throw error;

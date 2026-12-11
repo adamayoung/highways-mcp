@@ -123,6 +123,26 @@ export function bearing(a: Point, b: Point): number {
   return (Math.atan2(y, x) / RAD + 360) % 360;
 }
 
+/** The angle between two headings, 0 to 180 degrees. */
+export function headingGap(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+/**
+ * A straight piece from a to b cut into equal pieces no longer than `maxMiles` (at most
+ * `maxPieces` of them), as the points between: a, ..., b.
+ */
+export function subdivide(a: Point, b: Point, maxMiles: number, maxPieces = 200): Point[] {
+  const n = Math.max(1, Math.min(maxPieces, Math.ceil(distanceMiles(a, b) / maxMiles)));
+  const out: Point[] = [a];
+  for (let i = 1; i < n; i++) {
+    out.push({ lat: a.lat + ((b.lat - a.lat) * i) / n, lon: a.lon + ((b.lon - a.lon) * i) / n });
+  }
+  out.push(b);
+  return out;
+}
+
 /** Keep every nth point (and the last), so long polylines stay cheap to test against. */
 export function thin(points: readonly Point[], max: number): Point[] {
   if (points.length <= max) return [...points];
