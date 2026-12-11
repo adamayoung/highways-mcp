@@ -7,6 +7,8 @@ const TIMEOUT_MS = 10_000;
 const CACHE_MS = 24 * 60 * 60_000;
 const CACHE_MAX = 2_000;
 
+/** Letters first; then letters, digits, spaces and . , ' & ( ) - as in place names and our own labels. */
+const PLACE_NAME = /^[\p{L}][\p{L}\d .,'&()-]{1,78}$/u;
 const FULL_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/;
 const OUTCODE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
 
@@ -47,6 +49,7 @@ const PlaceResult = z.object({
   name_1: z.string(),
   county_unitary: z.string().nullish(),
   region: z.string().nullish(),
+  district_borough: z.string().nullish(),
   outcode: z.string().nullish(),
   latitude: z.number().nullish(),
   longitude: z.number().nullish(),
@@ -89,14 +92,18 @@ export class Postcodes {
       if (r?.latitude != null && r.longitude != null) {
         place = { lat: r.latitude, lon: r.longitude, label: r.outcode, postcode: r.outcode };
       }
-    } else if (/^[\p{L}][\p{L} .'-]{1,58}$/u.test(text)) {
+    } else if (PLACE_NAME.test(text)) {
+      const { name, hints } = splitPlaceName(text);
       const url = new URL('places', POSTCODES_URL);
-      url.searchParams.set('q', text);
-      url.searchParams.set('limit', '5');
+      url.searchParams.set('q', name);
+      url.searchParams.set('limit', '10');
       const body = await this.#get(url);
       const results = z.object({ result: z.array(PlaceResult).nullish() }).safeParse(body)
         .data?.result;
-      const r = results?.find((p) => p.latitude != null && p.longitude != null);
+      const usable = results?.filter((p) => p.latitude != null && p.longitude != null) ?? [];
+      // "York, North Yorkshire" or "Newport (Shropshire)": prefer the one in that area.
+      const r =
+        usable.find((p) => hints.length > 0 && hints.every((h) => inArea(p, h))) ?? usable[0];
       if (r?.latitude != null && r.longitude != null) {
         const where = r.county_unitary ?? r.region;
         place = {
@@ -162,4 +169,32 @@ export class Postcodes {
   toJSON(): string {
     return '[Postcodes]';
   }
+}
+
+/**
+ * "York, North Yorkshire" -> name "York", hints ["North Yorkshire"]. "Newport (Shropshire)" ->
+ * name "Newport", hints ["Shropshire"]. postcodes.io searches names only, so the area part is
+ * used to pick between results.
+ */
+export function splitPlaceName(text: string): { name: string; hints: string[] } {
+  const hints: string[] = [];
+  const withoutBrackets = text.replace(/\(([^()]*)\)/g, (_, inner: string) => {
+    hints.push(inner);
+    return ' ';
+  });
+  const [first = '', ...rest] = withoutBrackets.split(',');
+  hints.push(...rest);
+  const tidy = (s: string) => s.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = tidy(first);
+  return {
+    name: name === '' ? tidy(text) : name,
+    hints: hints.map(tidy).filter((h) => h !== ''),
+  };
+}
+
+function inArea(place: z.infer<typeof PlaceResult>, hint: string): boolean {
+  const wanted = hint.toLowerCase();
+  return [place.county_unitary, place.region, place.district_borough]
+    .filter((v): v is string => typeof v === 'string')
+    .some((v) => v.toLowerCase().includes(wanted) || wanted.includes(v.toLowerCase()));
 }

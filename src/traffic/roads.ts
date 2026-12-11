@@ -1,7 +1,12 @@
 import { bearing, type Point } from '../geo/geo.js';
 import type { Direction } from './types.js';
 
-const ROAD = /\b([MAB])\s?(\d{1,4})(\s?\(M\))?(?!\d)/i;
+/**
+ * A road number. A capital letter may have a space before the digits ("A 47"); a lower-case one
+ * must not ("a47"), so prose like "a 40mph limit" isn't read as the A40. The number must not run
+ * into more digits or a lower-case word ("40mph"). "A1M" is read as A1(M).
+ */
+const ROAD = /\b([MAB]\s?|[mab])(\d{1,4})(\s?\([Mm]\)|M)?(?![\p{Ll}\d])/u;
 
 /**
  * "A 47" -> "A47", "a1(m)" -> "A1(M)". "A1" and "A1(M)" stay distinct. Undefined when the text
@@ -11,7 +16,7 @@ export function normaliseRoad(text: string | undefined | null): string | undefin
   if (text === undefined || text === null) return undefined;
   const m = ROAD.exec(text);
   if (m === null) return undefined;
-  return `${(m[1] ?? '').toUpperCase()}${m[2] ?? ''}${m[3] === undefined ? '' : '(M)'}`;
+  return `${(m[1] ?? '').trim().toUpperCase()}${m[2] ?? ''}${m[3] === undefined ? '' : '(M)'}`;
 }
 
 /** Does an item's road match a road the caller asked for? A1 also matches A1(M). */

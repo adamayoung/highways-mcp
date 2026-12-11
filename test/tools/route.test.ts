@@ -78,6 +78,18 @@ describe('route_check', () => {
     expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(2);
   });
 
+  it('still serves a cached answer once the daily cap is reached', async () => {
+    const t = await connect({ dailyRouting: 1 });
+    expect((await t.call('get_travel_time', { to: TO })).isError).toBe(false);
+    // The cap is spent, but the answer is still within its max-age: no request, no refusal.
+    const again = await t.call('get_travel_time', { to: TO });
+    expect(again.isError).toBe(false);
+    expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(1);
+    t.clock.now += 31_000;
+    expect((await t.call('get_travel_time', { to: TO })).isError).toBe(true);
+    expect(t.tomtom.calls.filter((u) => u.pathname.startsWith('/routing'))).toHaveLength(1);
+  });
+
   it('keeps nothing when TomTom sends no Cache-Control', async () => {
     const t = await connect();
     t.tomtom.cacheControl = undefined;
@@ -112,6 +124,18 @@ describe('route_check', () => {
       /Could not read arriveBy/,
     );
     expect(t.tomtom.calls).toHaveLength(0);
+  });
+
+  it('refuses a departAt in the past, and reads a few minutes ago as now', async () => {
+    const t = await connect();
+    expect((await t.call('route_check', { to: TO, departAt: '07:00' })).text).toMatch(
+      /departAt is in the past/,
+    );
+    expect(t.tomtom.calls).toHaveLength(0);
+    const { isError } = await t.call('get_travel_time', { to: TO, departAt: '07:57' });
+    expect(isError).toBe(false);
+    const url = t.tomtom.calls[0] as URL;
+    expect(url.searchParams.get('departAt')).toBe('now');
   });
 
   it('explains when TomTom has no key, or refuses it', async () => {
@@ -215,5 +239,10 @@ describe('route_check without a home location', () => {
     const ok = await t.call('route_check', { from: { postcode: 'Testtown' }, to: TO });
     expect(ok.isError).toBe(false);
     expect(ok.data.from).toEqual({ label: 'Testtown, Testshire' });
+    // The server's own label, and other place-name punctuation, are accepted back.
+    for (const name of ['Testtown, Testshire', 'Testtown (Testshire)']) {
+      const again = await t.call('get_travel_time', { from: { postcode: name }, to: TO });
+      expect(again.isError, name).toBe(false);
+    }
   });
 });
