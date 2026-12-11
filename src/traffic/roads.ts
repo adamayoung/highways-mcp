@@ -19,6 +19,11 @@ export function normaliseRoad(text: string | undefined | null): string | undefin
   return `${(m[1] ?? '').trim().toUpperCase()}${m[2] ?? ''}${m[3] === undefined ? '' : '(M)'}`;
 }
 
+/** The road without its motorway suffix: "A1(M)" -> "A1". */
+export function baseRoad(road: string): string {
+  return road.replace('(M)', '');
+}
+
 /** Does an item's road match a road the caller asked for? A1 also matches A1(M). */
 export function roadMatches(itemRoad: string | undefined, wanted: string): boolean {
   if (itemRoad === undefined) return false;

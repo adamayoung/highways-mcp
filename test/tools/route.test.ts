@@ -126,6 +126,15 @@ describe('route_check', () => {
     expect(t.tomtom.calls).toHaveLength(0);
   });
 
+  it('works out leave-by from the arrival time when TomTom gives no departure time', async () => {
+    const t = await connect();
+    t.tomtom.route = tomtomRoute({ departureTime: undefined, arrivalTime: undefined });
+    const { data } = await t.call('get_travel_time', { to: TO, arriveBy: '12:00' });
+    // 41 min before 12:00, less the 10 min buffer; not "leave now".
+    expect(data.travel.leaveBy).toBe('2026-12-10T11:09:00+00:00');
+    expect(data.travel.leaveByPassed).toBeUndefined();
+  });
+
   it('refuses a departAt in the past, and reads a few minutes ago as now', async () => {
     const t = await connect();
     expect((await t.call('route_check', { to: TO, departAt: '07:00' })).text).toMatch(

@@ -28,6 +28,35 @@ const tt = (o: Partial<TrafficItem>): TrafficItem => ({
 });
 
 describe('mergeItems', () => {
+  it('merges A1 and A1(M) names for the same stretch', () => {
+    const out = mergeItems([nh({ road: 'A1(M)' })], [tt({ road: 'A1' })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.sources).toEqual(['National Highways', 'TomTom']);
+  });
+
+  it('lists only the lower of two speed limits on the same stretch at once', () => {
+    const limit = (o: Partial<TrafficItem>) =>
+      nh({ kind: 'speed_limit', severity: 'minor', direction: 'northbound', ...o });
+    const planned50 = limit({ id: 'nh:p50', planned: true, speedLimitMph: 50 });
+    const live40 = limit({ id: 'nh:u40', planned: false, speedLimitMph: 40 });
+    // A 60 further north overlaps neither, so it stays.
+    const next60 = limit({
+      id: 'nh:p60',
+      speedLimitMph: 60,
+      points: [
+        { lat: 52.63, lon: -0.5 },
+        { lat: 52.65, lon: -0.5 },
+      ],
+    });
+    // The other carriageway keeps its own limit.
+    const south50 = limit({ id: 'nh:s50', speedLimitMph: 50, direction: 'southbound' });
+    expect(mergeItems([planned50, live40, next60, south50], []).map((i) => i.id)).toEqual([
+      'nh:u40',
+      'nh:p60',
+      'nh:s50',
+    ]);
+  });
+
   it('keeps opposite carriageways apart', () => {
     // NH closes the northbound side; TomTom has roadworks and a queue heading south 20 m away.
     const north = nh({ direction: 'northbound' });
@@ -85,7 +114,7 @@ describe('mergeItems', () => {
   });
 
   it('keeps different roads, far places and different times apart', () => {
-    expect(mergeItems([nh({})], [tt({ road: 'A1(M)' })])).toHaveLength(2);
+    expect(mergeItems([nh({})], [tt({ road: 'A14' })])).toHaveLength(2);
     expect(mergeItems([nh({})], [tt({ points: [{ lat: 52.7, lon: -0.5 }] })])).toHaveLength(2);
     expect(mergeItems([nh({ starts: 0, ends: 1000 })], [tt({ starts: 2000 })])).toHaveLength(2);
   });
