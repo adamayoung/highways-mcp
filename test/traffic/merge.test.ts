@@ -100,6 +100,12 @@ describe('roads', () => {
   it('normalises road numbers and keeps A1(M) distinct', () => {
     expect(normaliseRoad('A 47 eastbound')).toBe('A47');
     expect(normaliseRoad('a1(m) J17')).toBe('A1(M)');
+    expect(normaliseRoad('A1M northbound')).toBe('A1(M)');
+    expect(normaliseRoad('M25J10')).toBe('M25');
+    // Prose is not a road number.
+    expect(normaliseRoad('Lane 1 closed with a 40mph limit')).toBeUndefined();
+    expect(normaliseRoad('a40mph limit')).toBeUndefined();
+    expect(normaliseRoad('B1234')).toBe('B1234');
     expect(normaliseRoad('High Street')).toBeUndefined();
     expect(roadMatches('A1(M)', 'A1')).toBe(true);
     expect(roadMatches('A1', 'A1(M)')).toBe(false);

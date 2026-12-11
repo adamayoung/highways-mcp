@@ -206,9 +206,13 @@ export class TomTomService implements TomTomSource {
     };
   }
 
+  /**
+   * The client, or why there is none. The budget is not checked here: an answer still in the
+   * cache costs nothing, so it's served after the daily cap. `#spend` checks the budget when a
+   * real request is about to go out.
+   */
   #need(api: TomTomApi): TomTomClient {
     if (this.#client === undefined) throw new TomTomUnavailable('not_configured', api);
-    if (!this.#budget.available(api)) throw new TomTomUnavailable('budget', api);
     return this.#client;
   }
 

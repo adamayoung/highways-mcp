@@ -34,6 +34,8 @@ import type { ToolModule } from './types.js';
 const MAX_ROUTE_POINTS = 600;
 const MAX_ON_ROUTE = 15;
 const MAX_SIGNS = 10;
+/** A departAt this far in the past is a mistake, not "now". */
+const PAST_GRACE_MS = 5 * MINUTE_MS;
 /** How far either side of the route TomTom is asked about, and signs are looked for. */
 const ROUTE_BOX_MILES = 0.5;
 const SIGN_MILES = 0.2;
@@ -92,7 +94,13 @@ async function planJourney(context: ToolContext, args: JourneyArgs): Promise<Jou
       'arriveBy is in the past. Send a later time, or leave it out to travel now.',
     );
   }
-  // TomTom wants a departure in the future; "a minute ago" means now.
+  if (departAt !== undefined && departAt < now - PAST_GRACE_MS) {
+    throw new ToolInputError(
+      'invalid',
+      'departAt is in the past. Send a later time, or leave it out to travel now.',
+    );
+  }
+  // TomTom wants a departure in the future; "a few minutes ago" means now.
   const departure = departAt !== undefined && departAt > now + MINUTE_MS ? departAt : undefined;
   const from = await resolvePlace(context, args.from, 'start');
   const to = await resolvePlace(context, args.to, 'destination');
