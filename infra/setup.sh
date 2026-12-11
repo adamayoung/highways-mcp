@@ -28,9 +28,9 @@
 #   5. creates the GitHub "production" environment (main branch only) and sets the repo
 #      secrets and variables the Deploy workflow reads
 #
-# Safe to re-run. A re-run keeps the image CI last deployed, and keeps HOME_LOCATION,
-# TOMTOM_DAILY_INCIDENTS, TOMTOM_DAILY_ROUTING and OAUTH_REDIRECT_URIS when they aren't set in
-# the environment. Re-running with TOMTOM_API_KEY or NH_SUBSCRIPTION_KEY rotates that key. Once the custom
+# Safe to re-run. A re-run keeps the image CI last deployed, and keeps the custom domain,
+# HOME_LOCATION, TOMTOM_DAILY_INCIDENTS, TOMTOM_DAILY_ROUTING and OAUTH_REDIRECT_URIS when they
+# aren't set in the environment (CUSTOM_DOMAIN= with nothing after it removes the domain). Re-running with TOMTOM_API_KEY or NH_SUBSCRIPTION_KEY rotates that key. Once the custom
 # domain is bound (infra/custom-domain.sh), re-run it to switch PUBLIC_URL and the uptime test.
 set -euo pipefail
 
@@ -38,6 +38,8 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-highways-mcp}"
 APP_REG_NAME="${APP_REG_NAME:-highways-mcp-github-deploy}"
 GH_ENVIRONMENT="${GH_ENVIRONMENT:-production}"
+# Unset means "keep the domain the app already has" (looked up below); set but empty removes it.
+CUSTOM_DOMAIN_GIVEN="${CUSTOM_DOMAIN+yes}"
 CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}"
 REPO="${REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')}"
 SECRET_NAME="oauth-token-key"
@@ -105,13 +107,25 @@ fi
 
 # Keep what's live on a re-run.
 APP_NAME="$(az webapp list -g "$RESOURCE_GROUP" --query "[?!contains(kind, 'functionapp')].name | [0]" -o tsv 2>/dev/null || true)"
-params=("planId=$PLAN_ID" "deployerObjectId=$ME" "githubPrincipalId=$SP_ID" "customDomain=$CUSTOM_DOMAIN")
+params=("planId=$PLAN_ID" "deployerObjectId=$ME" "githubPrincipalId=$SP_ID")
 BOUND=false
 if [[ -n "$APP_NAME" ]]; then
   params+=("appName=$APP_NAME")
+  setting() { az webapp config appsettings list -g "$RESOURCE_GROUP" -n "$APP_NAME" --query "[?name=='$1'].value | [0]" -o tsv; }
+  if [[ -z "$CUSTOM_DOMAIN_GIVEN" ]]; then
+    # Without this a re-run would put PUBLIC_URL (the OAuth issuer) and ALLOWED_HOSTS back on
+    # the azurewebsites.net name and break the live domain. Take the bound hostname, or the
+    # one already in ALLOWED_HOSTS if it isn't bound yet.
+    CUSTOM_DOMAIN="$(az webapp config hostname list -g "$RESOURCE_GROUP" --webapp-name "$APP_NAME" \
+      --query "[?!ends_with(name, '.azurewebsites.net')].name | [0]" -o tsv)"
+    if [[ -z "$CUSTOM_DOMAIN" ]]; then
+      ALLOWED="$(setting ALLOWED_HOSTS)"
+      [[ "$ALLOWED" != *,* ]] || CUSTOM_DOMAIN="${ALLOWED#*,}"
+    fi
+    [[ -z "$CUSTOM_DOMAIN" ]] || echo "==> Keeping the custom domain $CUSTOM_DOMAIN (CUSTOM_DOMAIN= removes it)"
+  fi
   IMAGE="$(az webapp config show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query linuxFxVersion -o tsv)"
   [[ "$IMAGE" == DOCKER\|* ]] && params+=("image=${IMAGE#DOCKER|}")
-  setting() { az webapp config appsettings list -g "$RESOURCE_GROUP" -n "$APP_NAME" --query "[?name=='$1'].value | [0]" -o tsv; }
   HOME_LOCATION="${HOME_LOCATION-$(setting HOME_LOCATION)}"
   TOMTOM_DAILY_INCIDENTS="${TOMTOM_DAILY_INCIDENTS-$(setting TOMTOM_DAILY_INCIDENTS)}"
   TOMTOM_DAILY_ROUTING="${TOMTOM_DAILY_ROUTING-$(setting TOMTOM_DAILY_ROUTING)}"
@@ -123,7 +137,7 @@ if [[ -n "$APP_NAME" ]]; then
 else
   params+=("image=ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$REPO"):latest")
 fi
-params+=("customDomainBound=$BOUND" "homeLocation=${HOME_LOCATION:-}"
+params+=("customDomain=$CUSTOM_DOMAIN" "customDomainBound=$BOUND" "homeLocation=${HOME_LOCATION:-}"
   "tomtomDailyIncidents=${TOMTOM_DAILY_INCIDENTS:-60}" "tomtomDailyRouting=${TOMTOM_DAILY_ROUTING:-500}"
   "oauthRedirectUris=${OAUTH_REDIRECT_URIS:-}")
 # The uptime alert waits for a deployed app, so a fresh setup doesn't email about a container

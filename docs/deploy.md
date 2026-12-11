@@ -62,6 +62,9 @@ Then:
 CUSTOM_DOMAIN=highways.adam-young.co.uk PLAN_ID=... ./infra/setup.sh   # switches PUBLIC_URL
 ```
 
+Later re-runs of `setup.sh` keep the domain without `CUSTOM_DOMAIN`: it's read back from the
+app's hostname bindings (or `ALLOWED_HOSTS`). `CUSTOM_DOMAIN=` with nothing after it removes it.
+
 Keep the proxy off: App Service issues and renews the managed certificate by checking the CNAME
 points straight at `*.azurewebsites.net`. With the orange cloud on, renewals fail silently and
 the site breaks when the certificate expires. Don't add Cloudflare caching or page rules: OAuth
