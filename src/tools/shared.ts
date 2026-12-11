@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { distanceMiles, distanceToLineMiles, inUk, type Point } from '../geo/geo.js';
-import { londonIso, MINUTE_MS, parseUserTime } from '../geo/time.js';
+import { HOUR_MS, londonIso, MINUTE_MS, parseUserTime } from '../geo/time.js';
 import { LocationError, type Place } from '../location/postcodes.js';
 import type { ToolContext } from '../mcp/context.js';
 import { type FeedName, NhDataError, staleAfterMs } from '../nh/store.js';
@@ -175,6 +175,27 @@ export function nhItems(
     throw new NhDataError(failing ? 'unavailable' : 'warming');
   }
   return { items, ...(asOf === undefined ? {} : { asOf }), missing, stale };
+}
+
+/** Live traffic only says something about the next couple of hours. */
+export const LIVE_WINDOW_MS = 2 * HOUR_MS;
+
+/**
+ * Is an item happening at some point between `start` and `end`? An item with an end time is
+ * judged by its times. One without is live and open-ended (a TomTom incident, or an unplanned
+ * NH record, whose published end time is a placeholder): nobody knows how long it will last, so
+ * it only counts for a window that starts within LIVE_WINDOW_MS of now. This morning's crash
+ * says nothing about tomorrow.
+ */
+export function happensDuring(item: TrafficItem, start: number, end: number, now: number): boolean {
+  if ((item.starts ?? Number.NEGATIVE_INFINITY) > end) return false;
+  if (item.ends !== undefined) return item.ends >= start;
+  return item.planned === true || start - now <= LIVE_WINDOW_MS;
+}
+
+/** Whether any of these National Highways feeds has loaded, so "nothing found" means something. */
+export function nhAnswered(nh: { missing: readonly unknown[] }, feeds: number): boolean {
+  return nh.missing.length < feeds;
 }
 
 /** Items within `miles` of a point. */

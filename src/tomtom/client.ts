@@ -10,12 +10,13 @@ const TIMEOUT_MS = 15_000;
 /**
  * Why a TomTom call failed. `auth`: the key was refused (or the account is over its allowance:
  * TomTom answers 403 for both). `rate_limited`: 429 (queries per second). `no_route`: TomTom
- * found no driving route. `upstream`: unreachable, 5xx or an answer we can't read. Messages are
- * ours, never TomTom's.
+ * found no driving route, or couldn't put a place on a road. `rejected`: any other 400, which
+ * is our request being wrong, not the places. `upstream`: unreachable, 5xx or an answer we
+ * can't read. Messages are ours, never TomTom's.
  */
 export class TomTomError extends Error {
   constructor(
-    readonly kind: 'auth' | 'rate_limited' | 'no_route' | 'upstream',
+    readonly kind: 'auth' | 'rate_limited' | 'no_route' | 'rejected' | 'upstream',
     message: string,
   ) {
     super(message);
@@ -120,7 +121,14 @@ export class TomTomClient {
     }
     if (res.status === 429) throw new TomTomError('rate_limited', 'TomTom is rate limiting us');
     if (res.status === 400 && api === 'routing') {
-      throw new TomTomError('no_route', 'TomTom found no route');
+      // Only TomTom's own "no route" codes mean the places are the problem. Its error text is
+      // read for the code and never passed on.
+      const code = await errorCode(res);
+      this.#logger.warn('tomtom rejected a route request', { code: code ?? 'unknown' });
+      if (code !== undefined && NO_ROUTE_CODES.has(code)) {
+        throw new TomTomError('no_route', 'TomTom found no route');
+      }
+      throw new TomTomError('rejected', 'TomTom rejected the route request');
     }
     if (!res.ok) throw new TomTomError('upstream', `TomTom answered ${res.status}`);
     let body: unknown;
@@ -134,6 +142,23 @@ export class TomTomClient {
 
   toJSON(): string {
     return '[TomTomClient]';
+  }
+}
+
+/** Calculate Route error codes that mean "no way to drive between those places". */
+const NO_ROUTE_CODES = new Set(['NO_ROUTE_FOUND', 'MAP_MATCHING_FAILURE']);
+
+/** `detailedError.code` (or `error.code`) from a TomTom error body, if it is a plain code. */
+async function errorCode(res: Response): Promise<string | undefined> {
+  try {
+    const body = (await res.json()) as {
+      detailedError?: { code?: unknown };
+      error?: { code?: unknown };
+    } | null;
+    const code = body?.detailedError?.code ?? body?.error?.code;
+    return typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code) ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 

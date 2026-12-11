@@ -67,6 +67,12 @@ fixture test per feed.
   So for an unplanned record that's `active` we ignore the end time (keep it, show no end).
   `suspended` records are dropped: that it means finished is our reading of the data, not
   documented.
+- Each night of a run of overnight works is its own record (seen live 2026-12-11: the same slip
+  road closed 21:00 to 05:00 on consecutive nights under different ids). So a record spanning
+  several days is one continuous closure, and only a record that starts in the evening and ends
+  the next morning is marked `overnight`.
+- Unplanned records have no usable end, so tools only count them for a window or trip starting
+  within two hours (`happensDuring` in `src/tools/shared.ts`).
 - Some records are months stale (an `active` closure last updated in March, seen live). Records
   already under way and not updated for 28 days are dropped (`STALE_AFTER_MS`).
 - The same closure can appear under several ids. `dedupeItems` keeps one per road, direction,

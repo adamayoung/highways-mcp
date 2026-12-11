@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { StaticNhSource } from '../../src/nh/store.js';
 import { connect } from './harness.js';
 
 describe('get_incidents', () => {
@@ -54,5 +55,32 @@ describe('get_incidents', () => {
     expect(t.tomtom.calls).toHaveLength(0);
     // With a place it works as usual.
     expect((await t.call('get_incidents', { postcode: 'TT1 1AA' })).isError).toBe(false);
+  });
+
+  it('drops a planned closure once it has finished, even before the feed reloads', async () => {
+    const t = await connect();
+    const ids = async (): Promise<string[]> => {
+      const { data } = await t.call('get_incidents', { radiusMiles: 15 });
+      return (data.incidents as { id: string }[]).map((i) => i.id);
+    };
+    // NH-NIGHTS runs 20:00 to 06:00. The snapshot was loaded at 08:00 and still holds it.
+    t.clock.now = Date.parse('2026-12-10T22:00:00Z');
+    expect(await ids()).toContain('nh:NH-NIGHTS');
+    t.clock.now = Date.parse('2026-12-11T06:30:00Z');
+    expect(await ids()).not.toContain('nh:NH-NIGHTS');
+  });
+
+  it('never says "nothing reported" when no source could be checked', async () => {
+    const none = await connect({ tomtomKey: null, nh: new StaticNhSource({}) });
+    const a = await none.call('get_incidents', {});
+    expect(a.isError).toBe(true);
+    expect(a.text).toMatch(/not an all-clear/);
+
+    // National Highways answered but TomTom didn't: local roads are unknown, and it says so.
+    const half = await connect({ tomtomKey: null });
+    const b = await half.call('get_incidents', { categories: ['jam'] });
+    expect(b.data.summary).toBe(
+      'Nothing reported by National Highways within 10 miles, but TomTom could not be checked, so local roads are unknown.',
+    );
   });
 });

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import {
   DAY_MS,
-  HOUR_MS,
   addDays,
   fromLondonWallClock,
   londonIso,
@@ -19,6 +18,7 @@ import {
   directionInput,
   describeItem,
   distanceTo,
+  happensDuring,
   itemView,
   near,
   nhItems,
@@ -58,23 +58,15 @@ export function windowFor(when: When, now: number): { start: number; end: number
 }
 
 /**
- * NH publishes one overall start and end for a run of nights. A window that starts in the
- * evening and ends in the morning is overnight work, and each night is listed by its start date.
+ * Overnight work: starts in the evening and ends the next morning. NH publishes each night of a
+ * run as its own record (seen live 2026-12-11), so a record spanning several days is one
+ * continuous closure, not a run of nights, and isn't marked overnight.
  */
-export function nightsOf(item: TrafficItem): { overnight: boolean; nights?: string[] } {
-  if (item.starts === undefined || item.ends === undefined) return { overnight: false };
+export function isOvernight(item: TrafficItem): boolean {
+  if (item.starts === undefined || item.ends === undefined) return false;
   const start = londonParts(item.starts);
   const end = londonParts(item.ends);
-  const overnight =
-    start.hour >= 18 &&
-    end.hour <= 8 &&
-    end.day > start.day &&
-    item.ends - item.starts >= 6 * HOUR_MS;
-  if (!overnight) return { overnight: false };
-  const nights: string[] = [];
-  for (let day = start.day; day < end.day && nights.length < 31; day = addDays(day, 1))
-    nights.push(day);
-  return { overnight: true, nights };
+  return start.hour >= 18 && end.hour <= 8 && end.day === addDays(start.day, 1);
 }
 
 /** Works running more than two weeks: big schemes, listed after the closures that come and go. */
@@ -84,17 +76,13 @@ export function longRunning(item: TrafficItem): boolean {
   );
 }
 
-/** " (21:00 to 05:00, nights from Wed 10 Dec)" or " (from Thu 11 Dec 20:00)". */
+/** " (overnight Wed 10 Dec 21:00 to 05:00)" or " (Fri 11 Dec 21:00 to Mon 14 Dec 06:00)". */
 function timesText(item: TrafficItem): string {
   if (item.starts === undefined) return '';
-  const { overnight, nights } = nightsOf(item);
   const clock = (ms: number) => londonClock(ms);
-  if (overnight && item.ends !== undefined) {
-    const n = nights?.length ?? 1;
-    return ` (${clock(item.starts)} to ${clock(item.ends)}, ${n} night${n === 1 ? '' : 's'} from ${dayText(item.starts)})`;
-  }
-  return item.ends === undefined
-    ? ` (from ${dayText(item.starts)} ${clock(item.starts)})`
+  if (item.ends === undefined) return ` (from ${dayText(item.starts)} ${clock(item.starts)})`;
+  return isOvernight(item)
+    ? ` (overnight ${dayText(item.starts)} ${clock(item.starts)} to ${clock(item.ends)})`
     : ` (${dayText(item.starts)} ${clock(item.starts)} to ${dayText(item.ends)} ${clock(item.ends)})`;
 }
 
@@ -110,7 +98,7 @@ function dayText(ms: number): string {
 function closureView(context: ToolContext, item: TrafficItem, from?: { lat: number; lon: number }) {
   return {
     ...itemView(context, item, from),
-    ...nightsOf(item),
+    overnight: isOvernight(item),
     ...(longRunning(item) ? { longRunning: true } : {}),
   };
 }
@@ -125,8 +113,9 @@ export const closureTools: ToolModule = {
         description:
           'Road closures, lane closures, roadworks and temporary speed limits on motorways and ' +
           'major A roads, from National Highways: "is the A47 shut overnight this week?", ' +
-          '"any closures near me tonight?". Covers today to 14 days ahead; overnight works list ' +
-          'each night. With a road and no place it searches that whole road; otherwise around the ' +
+          '"any closures near me tonight?". Covers today to 14 days ahead; each night of overnight ' +
+          'works is its own entry, and incidents happening now are only included when the window ' +
+          'starts within two hours. With a road and no place it searches that whole road; otherwise around the ' +
           "place (the server home location, or pass the user's). National Highways roads only: local roads are in get_incidents. " +
           'No TomTom requests.',
         inputSchema: {
@@ -162,11 +151,7 @@ export const closureTools: ToolModule = {
             args.road === undefined || placeGiven ? await resolvePlace(context, args) : undefined;
           const { start, end } = windowFor(args.when, now);
 
-          let items = nh.items.filter(
-            (i) =>
-              (i.starts ?? Number.NEGATIVE_INFINITY) <= end &&
-              (i.ends ?? Number.POSITIVE_INFINITY) >= start,
-          );
+          let items = nh.items.filter((i) => happensDuring(i, start, end, now));
           if (args.road !== undefined)
             items = items.filter((i) => roadMatches(i.road, args.road as string));
           if (args.direction !== undefined) {

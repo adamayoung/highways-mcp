@@ -28,6 +28,50 @@ const tt = (o: Partial<TrafficItem>): TrafficItem => ({
 });
 
 describe('mergeItems', () => {
+  it('keeps opposite carriageways apart', () => {
+    // NH closes the northbound side; TomTom has roadworks and a queue heading south 20 m away.
+    const north = nh({ direction: 'northbound' });
+    const southLine = [
+      { lat: 52.62, lon: -0.5002 },
+      { lat: 52.6, lon: -0.5002 },
+    ];
+    const works = tt({ id: 'tt:works', points: southLine, direction: 'southbound' });
+    const jam = tt({ id: 'tt:jam', kind: 'jam', points: southLine, direction: 'southbound' });
+    const out = mergeItems([north], [works, jam]);
+    expect(out.map((i) => i.id)).toEqual(['nh:1', 'tt:works', 'tt:jam']);
+    expect(out[0]).toMatchObject({ sources: ['National Highways'] });
+    expect(out[0]?.delayMinutes).toBeUndefined();
+    expect(out[2]?.relatedTo).toBeUndefined();
+
+    // The same two heading north are the same event, and the queue is linked to the closure.
+    const northLine = [...southLine].reverse();
+    const same = mergeItems(
+      [north],
+      [
+        { ...works, points: northLine, direction: 'northbound' },
+        { ...jam, points: northLine, direction: 'northbound' },
+      ],
+    );
+    expect(same.map((i) => i.id)).toEqual(['nh:1', 'tt:jam']);
+    expect(same[0]).toMatchObject({ delayMinutes: 9, sources: ['National Highways', 'TomTom'] });
+    expect(same[1]?.relatedTo).toBe('nh:1');
+  });
+
+  it('still merges on a road that runs diagonally, or round a ring', () => {
+    // "Northbound" on a stretch heading north-east; TomTom calls that line eastbound.
+    const diagonal = [
+      { lat: 52.6, lon: -0.5 },
+      { lat: 52.61, lon: -0.48 },
+    ];
+    const a = mergeItems(
+      [nh({ direction: 'northbound', points: diagonal })],
+      [tt({ points: diagonal, direction: 'eastbound' })],
+    );
+    expect(a).toHaveLength(1);
+    const b = mergeItems([nh({ direction: 'clockwise' })], [tt({ direction: 'southbound' })]);
+    expect(b).toHaveLength(1);
+  });
+
   it('merges the same event, keeping NH on what is closed and TomTom on the delay', () => {
     const [one, ...rest] = mergeItems([nh({})], [tt({})]);
     expect(rest).toEqual([]);

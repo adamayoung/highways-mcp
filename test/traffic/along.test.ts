@@ -22,6 +22,33 @@ const item = (o: Partial<TrafficItem>): TrafficItem => ({
 });
 
 describe('alongRoute', () => {
+  it('keeps a long closure drawn with two points when a short trip runs through it', () => {
+    // 21 miles of A-road as one straight line; the trip is the 3 miles in its middle.
+    const closure = item({
+      id: 'nh:long',
+      sources: ['National Highways'],
+      kind: 'closure',
+      points: [
+        { lat: 52.6, lon: -0.65 },
+        { lat: 52.6, lon: -0.15 },
+      ],
+    });
+    const short: Point[] = Array.from({ length: 8 }, (_, i) => ({
+      lat: 52.6,
+      lon: -0.44 + i * 0.01,
+    }));
+    expect(alongRoute(closure, short)).toBe(true);
+    // A trip that only shares the first few miles of it still drives into the closure.
+    const start: Point[] = Array.from({ length: 21 }, (_, i) => ({
+      lat: 52.6,
+      lon: -0.8 + i * 0.01,
+    }));
+    expect(alongRoute(closure, start)).toBe(true);
+    // The same line a mile to the north is another road.
+    const north = closure.points.map((p) => ({ lat: p.lat + MILE_LAT, lon: p.lon }));
+    expect(alongRoute({ ...closure, points: north }, short)).toBe(false);
+  });
+
   it('keeps a queue on the route heading the same way', () => {
     expect(alongRoute(item({}), route)).toBe(true);
   });

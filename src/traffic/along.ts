@@ -1,9 +1,11 @@
 import {
   bearing,
+  boxesOverlap,
   boxOf,
   distanceMiles,
   distanceToLineMiles,
-  inBox,
+  headingGap,
+  subdivide,
   type Point,
 } from '../geo/geo.js';
 import type { Direction, TrafficItem } from './types.js';
@@ -13,11 +15,10 @@ import { NH_SOURCE } from './types.js';
 export const ON_ROUTE_MILES = 0.1;
 /** Headings closer than this count as the same direction of travel. */
 const SAME_HEADING_DEGREES = 50;
-
-function headingGap(a: number, b: number): number {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
+/** Long straight pieces are tested in steps this long, so one that only partly follows the route counts. */
+const STEP_MILES = 0.25;
+/** The most slack a coarse line gets for cutting corners. */
+const MAX_SLACK_MILES = 0.5;
 
 /** The index of the route point nearest `p`. */
 function nearestIndex(route: readonly Point[], p: Point): number {
@@ -84,8 +85,11 @@ export function oppositeDirection(
 export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean {
   const pts = item.points;
   if (pts.length === 0 || route.length === 0) return false;
+  // A cheap first cut: the item's own box must touch the route's. Not "a vertex inside the
+  // route's box": a long closure drawn with two points has none near a short trip through it.
   const box = boxOf(route, 0.5);
-  if (box !== undefined && !pts.some((p) => inBox(p, box))) return false;
+  const own = boxOf(pts);
+  if (box !== undefined && own !== undefined && !boxesOverlap(own, box)) return false;
 
   const fromNh = item.sources.includes(NH_SOURCE);
   const eitherWay = fromNh || item.direction === 'both';
@@ -102,19 +106,26 @@ export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean 
     const length = distanceMiles(a, b);
     if (length === 0) continue;
     total += length;
-    // Coarse NH geometry can cut corners: allow more slack on long straight pieces.
-    const tolerance = Math.max(ON_ROUTE_MILES, 0.15 * length);
-    const centre = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
-    if (distanceToLineMiles(centre, route) > tolerance) continue;
     if (length < 0.01) {
-      along += length;
+      if (distanceToLineMiles(a, route) <= ON_ROUTE_MILES) along += length;
       continue;
     }
-    const heading = routeHeadingAt(route, centre);
-    if (heading === undefined) continue;
-    const gap = headingGap(bearing(a, b), heading);
-    if (gap <= SAME_HEADING_DEGREES || (eitherWay && gap >= 180 - SAME_HEADING_DEGREES)) {
-      along += length;
+    // Coarse NH geometry can cut corners: allow more slack on long straight pieces.
+    const tolerance = Math.min(MAX_SLACK_MILES, Math.max(ON_ROUTE_MILES, 0.15 * length));
+    const way = bearing(a, b);
+    const steps = subdivide(a, b, STEP_MILES);
+    const stepLength = length / (steps.length - 1);
+    for (let j = 0; j + 1 < steps.length; j++) {
+      const p = steps[j] as Point;
+      const q = steps[j + 1] as Point;
+      const centre = { lat: (p.lat + q.lat) / 2, lon: (p.lon + q.lon) / 2 };
+      if (distanceToLineMiles(centre, route) > tolerance) continue;
+      const heading = routeHeadingAt(route, centre);
+      if (heading === undefined) continue;
+      const gap = headingGap(way, heading);
+      if (gap <= SAME_HEADING_DEGREES || (eitherWay && gap >= 180 - SAME_HEADING_DEGREES)) {
+        along += stepLength;
+      }
     }
   }
   if (total === 0) return distanceToLineMiles(mid, route) <= ON_ROUTE_MILES;
