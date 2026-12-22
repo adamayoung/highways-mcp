@@ -79,6 +79,22 @@ function timesOverlap(a: TrafficItem, b: TrafficItem): boolean {
   );
 }
 
+/** The part of time a list is about. */
+export interface TimeWindow {
+  start: number;
+  end: number;
+  /** How long a live limit with no end time is taken to last. */
+  liveUntil: number;
+}
+
+/** Is `lower` in force for all of the time `limit` is, within the window? */
+function lastsAsLong(lower: TrafficItem, limit: TrafficItem, window: TimeWindow): boolean {
+  const from = (i: TrafficItem) => Math.max(i.starts ?? window.start, window.start);
+  const to = (i: TrafficItem) =>
+    Math.min(i.ends ?? (i.planned === true ? window.end : window.liveUntil), window.end);
+  return from(lower) <= from(limit) && to(lower) >= to(limit);
+}
+
 /** Does `lower` override `limit`: the same stretch, carriageway and time, at a lower speed? */
 function overrides(lower: TrafficItem, limit: TrafficItem): boolean {
   if (lower === limit || lower.kind !== 'speed_limit') return false;
@@ -105,12 +121,21 @@ function overrides(lower: TrafficItem, limit: TrafficItem): boolean {
 /**
  * A planned and an unplanned speed limit on the same stretch at once: drivers get the lower one,
  * so list only that. A limit is dropped only where the lower one covers all of it, so a
- * neighbouring stretch at another speed stays.
+ * neighbouring stretch at another speed stays. For a list covering days, pass its `window`: a
+ * limit then also stays if the lower one covers only part of its time.
  */
-export function keepLowerSpeedLimits<T extends TrafficItem>(items: readonly T[]): T[] {
+export function keepLowerSpeedLimits<T extends TrafficItem>(
+  items: readonly T[],
+  window?: TimeWindow,
+): T[] {
   const limits = items.filter((i) => i.kind === 'speed_limit');
   if (limits.length < 2) return [...items];
   return items.filter(
-    (item) => item.kind !== 'speed_limit' || !limits.some((other) => overrides(other, item)),
+    (item) =>
+      item.kind !== 'speed_limit' ||
+      !limits.some(
+        (other) =>
+          overrides(other, item) && (window === undefined || lastsAsLong(other, item, window)),
+      ),
   );
 }
