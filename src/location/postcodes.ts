@@ -10,6 +10,10 @@ const CACHE_MAX = 2_000;
 /** Letters first; then letters, digits, spaces and . , ' & ( ) - as in place names and our own labels. */
 const PLACE_NAME = /^[\p{L}][\p{L}\d .,'&()-]{1,78}$/u;
 const FULL_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/;
+/** Curly and other apostrophes: phones type "King’s Lynn", postcodes.io wants "King's Lynn". */
+const APOSTROPHES = /[\u2018\u2019\u02BC\u00B4`]/g;
+/** Hints that fit every place we cover, so they say nothing about which one is meant. */
+const WHOLE_UK = /^(uk|gb|(the )?united kingdom|(great )?britain)$/;
 const OUTCODE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
 
 export interface Place {
@@ -32,7 +36,6 @@ export class LocationError extends Error {
   }
 }
 
-const Result = <T extends z.ZodType>(schema: T) => z.object({ result: schema.nullish() });
 const PostcodeResult = z.object({
   postcode: z.string(),
   latitude: z.number().nullish(),
@@ -47,6 +50,7 @@ const OutcodeResult = z.object({
 });
 const PlaceResult = z.object({
   name_1: z.string(),
+  country: z.string().nullish(),
   county_unitary: z.string().nullish(),
   region: z.string().nullish(),
   district_borough: z.string().nullish(),
@@ -73,7 +77,7 @@ export class Postcodes {
 
   /** A full postcode ("TT1 1AA"), outcode ("TT1") or UK place name ("York"). */
   async lookup(query: string): Promise<Place> {
-    const text = query.trim().replace(/\s+/g, ' ');
+    const text = query.trim().replace(/\s+/g, ' ').replace(APOSTROPHES, "'");
     const upper = text.toUpperCase();
     const key = upper;
     const hit = this.#cache.get(key);
@@ -82,13 +86,13 @@ export class Postcodes {
     let place: Place | undefined;
     if (FULL_POSTCODE.test(upper)) {
       const body = await this.#get(`postcodes/${encodeURIComponent(upper)}`);
-      const r = Result(PostcodeResult).safeParse(body).data?.result;
+      const r = this.#read(PostcodeResult, body);
       if (r?.latitude != null && r.longitude != null) {
         place = { lat: r.latitude, lon: r.longitude, label: r.postcode, postcode: r.postcode };
       }
     } else if (OUTCODE.test(upper)) {
       const body = await this.#get(`outcodes/${encodeURIComponent(upper)}`);
-      const r = Result(OutcodeResult).safeParse(body).data?.result;
+      const r = this.#read(OutcodeResult, body);
       if (r?.latitude != null && r.longitude != null) {
         place = { lat: r.latitude, lon: r.longitude, label: r.outcode, postcode: r.outcode };
       }
@@ -98,12 +102,12 @@ export class Postcodes {
       url.searchParams.set('q', name);
       url.searchParams.set('limit', '10');
       const body = await this.#get(url);
-      const results = z.object({ result: z.array(PlaceResult).nullish() }).safeParse(body)
-        .data?.result;
-      const usable = results?.filter((p) => p.latitude != null && p.longitude != null) ?? [];
-      // "York, North Yorkshire" or "Newport (Shropshire)": prefer the one in that area.
-      const r =
-        usable.find((p) => hints.length > 0 && hints.every((h) => inArea(p, h))) ?? usable[0];
+      const raw = this.#read(z.array(z.unknown()), body) ?? [];
+      // One by one, so a record we can't read doesn't lose the others.
+      const results = raw.flatMap((p) => PlaceResult.safeParse(p).data ?? []);
+      if (raw.length > 0 && results.length === 0) throw this.#unreadable();
+      const usable = results.filter((p) => p.latitude != null && p.longitude != null);
+      const r = bestMatch(usable, hints);
       if (r?.latitude != null && r.longitude != null) {
         const where = r.county_unitary ?? r.region;
         place = {
@@ -162,8 +166,28 @@ export class Postcodes {
     try {
       return await res.json();
     } catch {
-      return { result: null };
+      throw this.#unreadable();
     }
+  }
+
+  /**
+   * The `result` of an answer: null when there is no match. An answer without one, or with one
+   * that doesn't fit, can't be read, and throws.
+   */
+  #read<T>(schema: z.ZodType<T>, body: unknown): T | null {
+    const result = (body as { result?: unknown } | null)?.result;
+    const parsed = schema.nullable().safeParse(result);
+    if (!parsed.success) throw this.#unreadable();
+    return parsed.data;
+  }
+
+  /** Not the same as "not found": the place may well exist. */
+  #unreadable(): LocationError {
+    this.#logger.warn('postcodes.io sent an answer we could not read');
+    return new LocationError(
+      'upstream',
+      'The postcode lookup service sent an answer that could not be read. Try again, or send lat and lon instead.',
+    );
   }
 
   toJSON(): string {
@@ -192,9 +216,24 @@ export function splitPlaceName(text: string): { name: string; hints: string[] } 
   };
 }
 
+/**
+ * "Newport, Shropshire, UK": the result that fits the most hints, and the first of those when
+ * several do. With no useful hint, the first result.
+ */
+function bestMatch(
+  places: readonly z.infer<typeof PlaceResult>[],
+  hints: readonly string[],
+): z.infer<typeof PlaceResult> | undefined {
+  const useful = hints.filter((h) => !WHOLE_UK.test(h.toLowerCase().replaceAll('.', '')));
+  const score = (p: z.infer<typeof PlaceResult>) => useful.filter((h) => inArea(p, h)).length;
+  let best = places[0];
+  for (const p of places) if (best !== undefined && score(p) > score(best)) best = p;
+  return best;
+}
+
 function inArea(place: z.infer<typeof PlaceResult>, hint: string): boolean {
   const wanted = hint.toLowerCase();
-  return [place.county_unitary, place.region, place.district_borough]
+  return [place.county_unitary, place.region, place.district_borough, place.country]
     .filter((v): v is string => typeof v === 'string')
     .some((v) => v.toLowerCase().includes(wanted) || wanted.includes(v.toLowerCase()));
 }

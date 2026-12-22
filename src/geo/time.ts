@@ -70,6 +70,12 @@ export function addDays(day: string, n: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** Is "2026-02-30" a real day? Date.parse rolls it over to 2 March instead of refusing it. */
+function isRealDay(day: string): boolean {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === day;
+}
+
 /**
  * A time a caller sent: ISO 8601 with or without seconds and offset. Without an offset it is UK
  * time. A bare "HH:MM" is today (UK) at that time. Undefined when it can't be read.
@@ -86,7 +92,7 @@ export function parseUserTime(text: string, now: number): number | undefined {
     /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(
       trimmed,
     );
-  if (m === null) return undefined;
+  if (m?.[1] === undefined || !isRealDay(m[1])) return undefined;
   const local = `${m[1]}T${m[2] ?? '00:00'}:${m[3] ?? '00'}`;
   if (m[4] === undefined) return fromLondonWallClock(local);
   const zone = m[4].toUpperCase() === 'Z' ? 'Z' : m[4].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
