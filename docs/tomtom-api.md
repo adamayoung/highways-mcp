@@ -49,5 +49,6 @@ requests a day (about 22% of the month) and ~14 routes (2%).
 
 - The `Cache-Control` TomTom actually sends for each endpoint (shown in `get_data_status`).
 - Whether `arriveAt` with `computeTravelTimeFor=all` returns `historic` and `live` times as
-  expected; the leave-by maths adds `live - historic` for trips within two hours.
+  expected. The leave-by maths adds only `live - travelTime` (never below 0) for trips within
+  two hours, so it's right whether or not `travelTime` already includes live traffic.
 - Whether 403 means "bad key" or "allowance used up" in practice (we treat both as `auth`).

@@ -11,10 +11,11 @@ import { jsonResult, NoSourceError, READ_ONLY, runTool } from './result.js';
 import {
   attributions,
   categoryInput,
+  closuresChecked,
   distanceTo,
   itemView,
+  missingNote,
   near,
-  nhAnswered,
   nhItems,
   placeFields,
   placeView,
@@ -89,11 +90,12 @@ export const incidentTools: ToolModule = {
           }
 
           const nh = nhItems(context, NH_FEEDS);
-          const usedNh = nhAnswered(nh, NH_FEEDS.length);
+          const closures = closuresChecked(nh);
+          const allClosures = closures.live && closures.planned;
           // "Nothing reported" from no source at all would read as an all-clear.
-          if (!usedTomTom && !usedNh) throw new NoSourceError();
+          if (!usedTomTom && !closures.live && !closures.planned) throw new NoSourceError();
           if (nh.missing.length > 0 && context.nh.configured)
-            notes.push('Some National Highways data is still loading.');
+            notes.push(missingNote(context, nh.missing));
           // Not over yet (the snapshot is only pruned when a feed reloads), and, unless planned
           // works were asked for, already started.
           const nhNear = near(nh.items, place, args.radiusMiles).filter(
@@ -102,7 +104,7 @@ export const incidentTools: ToolModule = {
               (i.planned !== true || args.includePlanned || (i.starts ?? 0) <= now),
           );
 
-          let items = mergeItems(nhNear, tomtom);
+          let items = mergeItems(nhNear, tomtom, now);
           if (args.road !== undefined)
             items = items.filter((i) => roadMatches(i.road, args.road as string));
           if (args.categories !== undefined) {
@@ -115,8 +117,12 @@ export const incidentTools: ToolModule = {
           const summary =
             items.length === 0
               ? usedTomTom
-                ? `Nothing reported ${where}.`
-                : `Nothing reported by National Highways ${where}, but TomTom could not be checked, so local roads are unknown.`
+                ? allClosures || !context.nh.configured
+                  ? `Nothing reported ${where}.`
+                  : `Nothing reported by TomTom ${where}, but not all National Highways closures could be checked.`
+                : allClosures
+                  ? `Nothing reported by National Highways ${where}, but TomTom could not be checked, so local roads are unknown.`
+                  : `Nothing found ${where}, but TomTom and some National Highways closures could not be checked, so this is not an all-clear.`
               : `${items.length} ${items.length === 1 ? 'item' : 'items'} ${where}, biggest first. ${summariseItems(items)}`;
 
           return jsonResult(
