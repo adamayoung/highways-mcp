@@ -29,7 +29,8 @@ ALERT_EMAIL="<you>" \
 `HOME_LOCATION` is optional and left out here: the assistant already knows where you are, so
 the server instructions and tool descriptions tell it to pass your location on every call.
 Without it, motorway signs are pulled for the whole network every 10 minutes instead of a box
-around home every 3. Set `HOME_LOCATION` (or `NH_DVMS_BBOX`) later if you want either back.
+around home every 3. If you want a box, re-run `setup.sh` with `HOME_LOCATION` or
+`NH_DVMS_BBOX="minLat,minLon,maxLat,maxLon"`; later re-runs keep it.
 
 It asks for the sign-in passphrase, the TomTom key and the NH key without echoing them (or takes
 `SIGN_IN_PASSPHRASE`, `TOMTOM_API_KEY`, `NH_SUBSCRIPTION_KEY` from the environment), and creates

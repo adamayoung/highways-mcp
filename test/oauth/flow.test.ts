@@ -76,10 +76,12 @@ function hidden(html: string, name: string): string {
   return value;
 }
 
-async function start(s: Setup) {
+async function start(s: Setup, overrides: Record<string, string> = {}) {
   const client = (await register(s.app)).body.client_id as string;
   const { verifier, challenge } = pkce();
-  const page = await request(s.app).get('/authorize').query(authorizeQuery(client, challenge));
+  const page = await request(s.app)
+    .get('/authorize')
+    .query(authorizeQuery(client, challenge, overrides));
   return { client, verifier, page, request: hidden(page.text, 'request') };
 }
 
@@ -171,6 +173,30 @@ describe('OAuth sign-in with the passphrase', () => {
     const res = await login(s, started.request, PASSPHRASE);
     expect(res.status).toBe(429);
     expect(res.headers['retry-after']).toBeDefined();
+  });
+
+  it('returns a long state unchanged, also after a wrong passphrase', async () => {
+    const s = setup();
+    const state = 'a"b+/='.repeat(700);
+    const started = await start(s, { state });
+    const again = await login(s, started.request, 'wrong passphrase!!');
+    expect(again.status).toBe(401);
+    const back = await login(s, hidden(again.text, 'request'), PASSPHRASE);
+    expect(back.status).toBe(303);
+    expect(new URL(back.headers.location as string).searchParams.get('state')).toBe(state);
+  });
+
+  it('refuses a state too long to seal, rather than cutting it', async () => {
+    const s = setup();
+    const client = (await register(s.app)).body.client_id as string;
+    const state = 'x'.repeat(13_000);
+    const res = await request(s.app)
+      .get('/authorize')
+      .query(authorizeQuery(client, pkce().challenge, { state }));
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.location as string);
+    expect(location.searchParams.get('error')).toBe('invalid_request');
+    expect(location.searchParams.get('state')).toBe(state);
   });
 
   it('refuses a forged or expired sign-in form', async () => {

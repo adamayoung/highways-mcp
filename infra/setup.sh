@@ -6,7 +6,8 @@
 #   CUSTOM_DOMAIN=highways.example.com ALERT_EMAIL=you@example.com ./infra/setup.sh
 #
 # HOME_LOCATION is optional. Without it the assistant passes the user's location on every call,
-# and motorway signs are pulled for the whole network instead of a box around home.
+# and motorway signs are pulled for the whole network instead of a box around home
+# (or NH_DVMS_BBOX="minLat,minLon,maxLat,maxLon", also optional).
 #
 # Needs only the shared App Service plan from adamayoung/mcp-platform: no shared storage.
 #
@@ -29,9 +30,11 @@
 #      secrets and variables the Deploy workflow reads
 #
 # Safe to re-run. A re-run keeps the image CI last deployed, and keeps the custom domain,
-# HOME_LOCATION, TOMTOM_DAILY_INCIDENTS, TOMTOM_DAILY_ROUTING and OAUTH_REDIRECT_URIS when they
-# aren't set in the environment (CUSTOM_DOMAIN= with nothing after it removes the domain). Re-running with TOMTOM_API_KEY or NH_SUBSCRIPTION_KEY rotates that key. Once the custom
-# domain is bound (infra/custom-domain.sh), re-run it to switch PUBLIC_URL and the uptime test.
+# HOME_LOCATION, NH_DVMS_BBOX, TOMTOM_DAILY_INCIDENTS, TOMTOM_DAILY_ROUTING and
+# OAUTH_REDIRECT_URIS when they aren't set in the environment (CUSTOM_DOMAIN= with nothing after
+# it removes the domain). Re-running with TOMTOM_API_KEY or NH_SUBSCRIPTION_KEY rotates that key.
+# Once the custom domain is bound (infra/custom-domain.sh), re-run it to switch PUBLIC_URL and
+# the uptime test.
 set -euo pipefail
 
 : "${PLAN_ID:?set PLAN_ID to the resource ID of the existing Linux App Service plan}"
@@ -127,6 +130,7 @@ if [[ -n "$APP_NAME" ]]; then
   IMAGE="$(az webapp config show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query linuxFxVersion -o tsv)"
   [[ "$IMAGE" == DOCKER\|* ]] && params+=("image=${IMAGE#DOCKER|}")
   HOME_LOCATION="${HOME_LOCATION-$(setting HOME_LOCATION)}"
+  NH_DVMS_BBOX="${NH_DVMS_BBOX-$(setting NH_DVMS_BBOX)}"
   TOMTOM_DAILY_INCIDENTS="${TOMTOM_DAILY_INCIDENTS-$(setting TOMTOM_DAILY_INCIDENTS)}"
   TOMTOM_DAILY_ROUTING="${TOMTOM_DAILY_ROUTING-$(setting TOMTOM_DAILY_ROUTING)}"
   OAUTH_REDIRECT_URIS="${OAUTH_REDIRECT_URIS-$(setting OAUTH_REDIRECT_URIS)}"
@@ -138,6 +142,7 @@ else
   params+=("image=ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$REPO"):latest")
 fi
 params+=("customDomain=$CUSTOM_DOMAIN" "customDomainBound=$BOUND" "homeLocation=${HOME_LOCATION:-}"
+  "nhDvmsBbox=${NH_DVMS_BBOX:-}"
   "tomtomDailyIncidents=${TOMTOM_DAILY_INCIDENTS:-60}" "tomtomDailyRouting=${TOMTOM_DAILY_ROUTING:-500}"
   "oauthRedirectUris=${OAUTH_REDIRECT_URIS:-}")
 # The uptime alert waits for a deployed app, so a fresh setup doesn't email about a container
