@@ -10,9 +10,11 @@ Checked 2026-12-10. Base `https://api.data.nationalhighways.co.uk`.
   accepts a full URL (same host, https only) or a bare cursor. Page size isn't documented: log
   `pages` per feed on day one (`nh feed loaded` lines, and `get_data_status`).
 - Limit: 10 calls a minute per key; every page is a call. One queue, 6.5 s apart. 429 honours
-  `Retry-After` (default 60 s); 401/403 backs off 30 minutes. Both hold back every feed, since
-  they share the key. Paging stops at 60 pages; a feed cut off there shows `truncated` in
-  `get_data_status` (seen live 2026-12-11: 10 pages for planned closures, 5 for national signs).
+  `Retry-After` (default 60 s) and holds back every feed, since they share the key. 401/403
+  backs off 30 minutes, but only for the feeds on that endpoint: a key can be subscribed to
+  some products and not others. A feed held back shows the same `lastError`. Paging stops at 60
+  pages, or at an `x-next` we won't follow (another host, plain http, the page we're on); either
+  way the feed shows `truncated` in `get_data_status` (seen live 2026-12-11: 10 pages for planned closures, 5 for national signs).
 - Licence: OGL-style with NH amendments; must show "Powered by National Highways' Transport
   Data Feeds". No caching restriction, so polling and holding in memory is fine.
 - Accounts are deactivated after 12 months unused.
@@ -84,6 +86,13 @@ fixture test per feed.
   already under way and not updated for 28 days are dropped (`STALE_AFTER_MS`).
 - The same closure can appear under several ids. `dedupeItems` keeps one per road, direction,
   kind and start/end hour within ~300 m.
+- Planned lane closures come through with a management type that isn't a lane one (seen live
+  2026-12-22: "M25 Clockwise, Jct 26 to Jct 27 lane 1 closure" was read as roadworks). We don't
+  know which type NH sends, so `kindOf` falls back to the words of the public comment. A sample
+  would settle it. DATEX's `overnightClosures` and `intermittentShortTermClosures` don't say what
+  is closed, so they're lane closures unless the comment says carriageway, road or full closure.
+- A location can hold several `posList`s in DATEX (not seen from NH). Each separate stretch
+  becomes its own item, `nh:ID#1`, `nh:ID#2`; lines that carry on from each other are joined.
 - Unplanned NH records were about 20 minutes old at best, so TomTom is fresher for new
   incidents.
 - Where planned and unplanned speed limits overlap, NH say show the lower.

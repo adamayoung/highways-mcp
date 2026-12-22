@@ -90,7 +90,7 @@ export function staleAfterMs(feed: FeedName): number {
   return Math.max(20 * MINUTE_MS, everyMs(feed, undefined) * 2.5);
 }
 
-/** Back off this long after NH refuses the key, so a bad key doesn't spend calls. */
+/** Back off this long after NH refuses the key for a product, so a bad key spends few calls. */
 const AUTH_BACKOFF_MS = 30 * MINUTE_MS;
 const FAILURE_RETRY_MS = 2 * MINUTE_MS;
 
@@ -100,7 +100,7 @@ export interface FeedStatus {
   lastAttempt?: number;
   records?: number;
   pages?: number;
-  /** The last load stopped at the page limit, so records are missing. */
+  /** The last load didn't get every page (see NhClient.fetchAll), so records are missing. */
   truncated?: boolean;
   lastError?: 'auth' | 'rate_limited' | 'upstream' | 'config';
   /** Signs only: pulled for the whole network (no box). */
@@ -288,12 +288,17 @@ export class NhStore implements NhSource {
             : Math.min(everyMs(feed, this.#box), FAILURE_RETRY_MS);
       const until = this.#now() + retry;
       this.#due[feed] = until;
-      // A refused key or a 429 is about the key, not this feed: every feed shares it, so hold
-      // them all back. Otherwise the next due feed calls again 6.5 s later, ignoring Retry-After.
+      // A 429 is about the key, which every feed shares, so hold them all back: otherwise the
+      // next due feed calls again 6.5 s later, ignoring Retry-After. A refused key may be refused
+      // for one product only (NH subscriptions are per product), so hold back just the feeds on
+      // the same endpoint. A feed held back never gets to fail itself, so it takes the reason.
       if (kind === 'auth' || kind === 'rate_limited') {
         for (const other of FEEDS) {
           const due = this.#due[other];
-          if (due !== undefined && due < until) this.#due[other] = until;
+          if (due === undefined || due >= until) continue;
+          if (kind === 'auth' && SPECS[other].path !== spec.path) continue;
+          this.#due[other] = until;
+          (this.#status[other] ??= { loaded: false }).lastError = kind;
         }
       }
       this.#logger.warn('nh feed failed', { feed, kind, retryInSeconds: Math.round(retry / 1000) });
