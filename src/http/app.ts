@@ -257,7 +257,11 @@ function startNhStore(
     // The signs box comes from home, which may need a postcode lookup. Never log where it is.
     homePlace({ postcodes }, home)
       .then((place) => store.setBox(boxAround(place, DVMS_BOX_MILES)))
-      .catch(() => log.warn('signs feed off: the home location could not be looked up'));
+      .catch(() =>
+        log.warn(
+          'home location lookup failed: signs are pulled for the whole network, every 10 minutes',
+        ),
+      );
   }
   return store;
 }

@@ -22,7 +22,7 @@ import { HighwaysSession } from '../auth/session.js';
 import type { Logger } from '../util/logger.js';
 import { sendSignInPage } from './loginPage.js';
 import { UsedTokens } from './replay.js';
-import { fingerprint, randomId, type TokenSealer } from './sealer.js';
+import { fingerprint, MAX_TOKEN_LENGTH, randomId, type TokenSealer } from './sealer.js';
 
 const CODE_TTL_SECONDS = 60;
 const REQUEST_TTL_SECONDS = 15 * 60;
@@ -180,12 +180,15 @@ export class HighwaysOAuthProvider implements OAuthServerProvider {
       cid: fingerprint(client.client_id),
       r: params.redirectUri,
       cc: params.codeChallenge,
-      st: params.state?.slice(0, 1024),
+      st: params.state,
       n: client.client_name,
       exp: this.#seconds() + REQUEST_TTL_SECONDS,
     };
+    // The client compares `state` with what it sent, so refuse one that won't fit; never cut it.
+    const sealed = this.#sealer.seal('request', request);
+    if (sealed.length > MAX_TOKEN_LENGTH) throw new InvalidRequestError('state is too long');
     sendSignInPage(res, 200, {
-      request: this.#sealer.seal('request', request),
+      request: sealed,
       redirectUri: request.r,
       clientName: request.n,
     });

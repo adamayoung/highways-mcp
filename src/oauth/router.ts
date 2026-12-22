@@ -13,7 +13,7 @@ import type { Logger } from '../util/logger.js';
 import type { Passphrase } from '../auth/passphrase.js';
 import { sendMessagePage, sendSignInPage } from './loginPage.js';
 import { HighwaysOAuthProvider } from './provider.js';
-import { TokenSealer } from './sealer.js';
+import { MAX_TOKEN_LENGTH, TokenSealer } from './sealer.js';
 
 const RESOURCE_NAME = 'Highways MCP: England traffic';
 
@@ -35,7 +35,7 @@ export interface OAuthServerOptions {
 }
 
 const SignInForm = z.object({
-  request: z.string().min(1).max(4096),
+  request: z.string().min(1).max(MAX_TOKEN_LENGTH),
   passphrase: z.string().max(1024),
 });
 
@@ -80,7 +80,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   router.use('/authorize', withIssuer(issuer.href));
   router.use('/token', basicClientAuth);
   const loginDeps: LoginDeps = { provider, passphrase, limiter, logger, issuer };
-  const form = express.urlencoded({ extended: false, limit: '16kb' });
+  // Room for the longest sealed request plus a passphrase.
+  const form = express.urlencoded({ extended: false, limit: '32kb' });
   router.post('/login', form, loginHandler(loginDeps));
   router.use(
     mcpAuthRouter({

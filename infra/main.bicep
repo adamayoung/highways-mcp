@@ -38,6 +38,10 @@ param tomtomDailyIncidents int = 60
 @description('Soft daily cap on TomTom Calculate Route requests (free tier: 20,000 a month).')
 param tomtomDailyRouting int = 500
 
+@description('Optional. Box to pull motorway signs for, as "minLat,minLon,maxLat,maxLon". Empty: a box around homeLocation, or the whole network without one.')
+@secure() // may be drawn around home: keeps it out of the deployment history
+param nhDvmsBbox string = ''
+
 @description('Extra exact https redirect URIs OAuth clients may register, comma-separated (Claude and loopback are built in).')
 param oauthRedirectUris string = ''
 
@@ -188,6 +192,7 @@ resource appSettings 'Microsoft.Web/sites/config@2024-04-01' = {
     HOME_LOCATION: homeLocation
     TOMTOM_API_KEY: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=${tomtomSecretName})'
     NH_SUBSCRIPTION_KEY: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=${nhSecretName})'
+    NH_DVMS_BBOX: nhDvmsBbox
     TOMTOM_DAILY_INCIDENTS: string(tomtomDailyIncidents)
     TOMTOM_DAILY_ROUTING: string(tomtomDailyRouting)
     AUTH_FAILURE_LIMIT: '10'
