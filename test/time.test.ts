@@ -15,6 +15,14 @@ describe('UK time', () => {
     expect(londonIso(SUMMER)).toBe('2026-07-01T11:00:00+01:00');
   });
 
+  it('refuses a day that does not exist instead of rolling it over', () => {
+    for (const text of ['2026-02-30', '2026-02-30T09:30', '2026-02-29T09:30:00Z', '2026-13-01']) {
+      expect(parseUserTime(text, 0), text).toBeUndefined();
+    }
+    expect(parseUserTime('2026-04-31T09:30:00+01:00', 0)).toBeUndefined();
+    expect(parseUserTime('2028-02-29T09:30', 0)).toBe(Date.parse('2028-02-29T09:30:00Z'));
+  });
+
   it('reads upstream times without a zone as UTC, whatever the server zone', () => {
     expect(parseInstant('2026-07-02T09:30:00')).toBe(Date.parse('2026-07-02T09:30:00Z'));
     expect(parseInstant('2026-07-02T09:30:00.250')).toBe(Date.parse('2026-07-02T09:30:00.250Z'));

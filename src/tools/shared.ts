@@ -109,7 +109,10 @@ export async function homePlace(
 ): Promise<Place> {
   const coords = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(home);
   if (coords?.[1] !== undefined && coords[2] !== undefined) {
-    return { lat: Number(coords[1]), lon: Number(coords[2]), label: 'home' };
+    const lat = Number(coords[1]);
+    const lon = Number(coords[2]);
+    if (!inUk(lat, lon)) throw homeNotFound();
+    return { lat, lon, label: 'home' };
   }
   try {
     return { ...(await context.postcodes.lookup(home)), label: 'home' };
@@ -120,11 +123,15 @@ export async function homePlace(
         'The postcode lookup service is not answering, so the home location could not be found. Try again, or send a postcode or lat and lon.',
       );
     }
-    throw new ToolInputError(
-      'invalid',
-      "The server's home location setting could not be found. Ask the user for a postcode or town, or send lat and lon.",
-    );
+    throw homeNotFound();
   }
+}
+
+function homeNotFound(): ToolInputError {
+  return new ToolInputError(
+    'invalid',
+    "The server's home location setting could not be found. Ask the user for a postcode or town, or send lat and lon.",
+  );
 }
 
 /** What the answer says about a place: never the home postcode itself. */
@@ -185,17 +192,37 @@ export const LIVE_WINDOW_MS = 2 * HOUR_MS;
  * judged by its times. One without is live and open-ended (a TomTom incident, or an unplanned
  * NH record, whose published end time is a placeholder): nobody knows how long it will last, so
  * it only counts for a window that starts within LIVE_WINDOW_MS of now. This morning's crash
- * says nothing about tomorrow.
+ * says nothing about tomorrow. Something that only touches the edge of a window with a length
+ * (it starts at midnight, "today" ends at midnight) isn't in it.
  */
 export function happensDuring(item: TrafficItem, start: number, end: number, now: number): boolean {
-  if ((item.starts ?? Number.NEGATIVE_INFINITY) > end) return false;
-  if (item.ends !== undefined) return item.ends >= start;
+  const starts = item.starts ?? Number.NEGATIVE_INFINITY;
+  const instant = start === end;
+  if (instant ? starts > end : starts >= end) return false;
+  if (item.ends !== undefined) return instant ? item.ends >= start : item.ends > start;
   return item.planned === true || start - now <= LIVE_WINDOW_MS;
 }
 
-/** Whether any of these National Highways feeds has loaded, so "nothing found" means something. */
-export function nhAnswered(nh: { missing: readonly unknown[] }, feeds: number): boolean {
-  return nh.missing.length < feeds;
+/**
+ * Which closures were really checked, so "nothing found" is only said of a feed that loaded:
+ * one loaded feed says nothing about the others.
+ */
+export function closuresChecked(nh: { missing: readonly FeedName[] }): {
+  live: boolean;
+  planned: boolean;
+} {
+  return {
+    live: !nh.missing.includes('closures_unplanned'),
+    planned: !nh.missing.includes('closures_planned'),
+  };
+}
+
+/** A note about feeds with no data yet: still loading, or failing. */
+export function missingNote(context: ToolContext, missing: readonly FeedName[]): string {
+  const status = context.nh.status();
+  return missing.some((f) => status[f]?.lastError !== undefined)
+    ? 'Some National Highways data could not be loaded.'
+    : 'Some National Highways data is still loading.';
 }
 
 /** Items within `miles` of a point. */

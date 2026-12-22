@@ -1,6 +1,6 @@
 import { KM_PER_MILE, type Point } from '../geo/geo.js';
 import { parseInstant } from '../geo/time.js';
-import { directionOfLine, normaliseRoad } from '../traffic/roads.js';
+import { baseRoad, directionOfLine, normaliseRoad } from '../traffic/roads.js';
 import { TOMTOM_SOURCE, type Kind, type Severity, type TrafficItem } from '../traffic/types.js';
 import {
   CopyrightsCaption,
@@ -61,6 +61,24 @@ function pointsOf(geometry: IncidentFeature['geometry']): Point[] {
     .map((c) => ({ lon: c[0] as number, lat: c[1] as number }));
 }
 
+/**
+ * The road an incident is on, from its from/to names, when TomTom gives no road number. Those
+ * names are where it starts and ends, so a side street "from A47 to Glebe Road" is not the A47:
+ * both ends must name the same road, or there must be only one name.
+ */
+function roadFromNames(
+  from: string | null | undefined,
+  to: string | null | undefined,
+): string | undefined {
+  const a = from?.trim() || undefined;
+  const b = to?.trim() || undefined;
+  if (a === undefined || b === undefined) return normaliseRoad(a ?? b);
+  const start = normaliseRoad(a);
+  const end = normaliseRoad(b);
+  if (start === undefined || end === undefined) return undefined;
+  return baseRoad(start) === baseRoad(end) ? start : undefined;
+}
+
 /** One TomTom incident feature as a TrafficItem, or undefined if it has no usable geometry. */
 export function incidentItem(raw: unknown): TrafficItem | undefined {
   const parsed = IncidentFeature.safeParse(raw);
@@ -71,7 +89,7 @@ export function incidentItem(raw: unknown): TrafficItem | undefined {
   const kind = KIND_BY_CATEGORY[key(p.iconCategory)] ?? 'other';
   const severity: Severity =
     kind === 'closure' ? 'closed' : (SEVERITY_BY_MAGNITUDE[key(p.magnitudeOfDelay)] ?? 'unknown');
-  const road = normaliseRoad(p.roadNumbers?.[0]) ?? normaliseRoad(p.from) ?? normaliseRoad(p.to);
+  const road = normaliseRoad(p.roadNumbers?.[0]) ?? roadFromNames(p.from, p.to);
   const direction = directionOfLine(points);
   const where = whereText(road, direction, p.from ?? undefined, p.to ?? undefined);
   const description = (p.events ?? [])

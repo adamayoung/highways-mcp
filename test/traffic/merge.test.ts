@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeItems } from '../../src/traffic/merge.js';
+import { mergeItems as merge } from '../../src/traffic/merge.js';
 import { normaliseRoad, roadMatches } from '../../src/traffic/roads.js';
 import type { TrafficItem } from '../../src/traffic/types.js';
 
@@ -26,6 +26,9 @@ const tt = (o: Partial<TrafficItem>): TrafficItem => ({
   points: [{ lat: 52.61, lon: -0.501 }],
   ...o,
 });
+
+const NOW = Date.parse('2026-12-10T08:00:00Z');
+const mergeItems = (a: TrafficItem[], b: TrafficItem[]) => merge(a, b, NOW);
 
 describe('mergeItems', () => {
   it('merges A1 and A1(M) names for the same stretch', () => {
