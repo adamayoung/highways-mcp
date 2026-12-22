@@ -168,3 +168,122 @@ describe('situationItems freshness', () => {
     ).toHaveLength(1);
   });
 });
+
+describe('situationItems kinds', () => {
+  const read = (type: string | undefined, comment?: string, cause?: string) => {
+    const [item] = situationItems(
+      {
+        situation: {
+          situationRecord: {
+            idG: 'R1',
+            roadOrCarriagewayOrLaneManagementType: type,
+            cause: { causeType: cause },
+            generalPublicComment: comment === undefined ? [] : [{ comment }],
+            locationReference: { posList: '52.6 -0.5 52.6 -0.49', roadName: 'M25' },
+          },
+        },
+      },
+      { planned: true, now: NOW },
+    );
+    return `${item?.kind} ${item?.severity}`;
+  };
+
+  it('reads what is closed from the comment when the type does not say', () => {
+    // Wording as seen live on 2026-12-22.
+    for (const comment of [
+      'M25 Clockwise, Jct 26 to Jct 27 lane 1 closure',
+      'M25 Anti-Clockwise Jct 17 to Jct 16 Lane 4,3,2 Closure',
+      'M25 Anti-clockwise Jct 30 to Jct 29 lane closure',
+      'M25 Clockwise Jct 6 exit slip road lane 2 closure',
+      'A1 both directions Buckden to Alconbury mobile lane 1 and 2 closure',
+      'M6 Southbound lanes 1 and 2 closure (MP 308/3 to 303/9)',
+    ]) {
+      expect(read(undefined, comment), comment).toBe('lane_closure moderate');
+      expect(read('overnightClosures', comment), comment).toBe('lane_closure moderate');
+    }
+    expect(read(undefined, 'M6 Southbound Jct 6 to Jct 5 carriageway closure')).toBe(
+      'closure closed',
+    );
+    expect(read('overnightClosures', 'M6 southbound jct 16 exit slip road closure')).toBe(
+      'closure closed',
+    );
+  });
+
+  it('leaves works that close no lane as roadworks, and lets the type win', () => {
+    expect(read(undefined, 'M6 southbound Jct 39 hard shoulder (442/7b to 440/6b)')).toBe(
+      'roadworks minor',
+    );
+    expect(read(undefined, 'Verge works, no lane closures')).toBe('roadworks minor');
+    expect(read('carriagewayClosures', 'Lane 1 closure from 20:00')).toBe('closure closed');
+    expect(read(undefined, 'Lane 1 closed', 'accident')).toBe('accident minor');
+  });
+
+  it('never claims a full closure from a type that does not say what is closed', () => {
+    expect(read('overnightClosures')).toBe('lane_closure moderate');
+    expect(read('intermittentShortTermClosures', 'Works at Testtown')).toBe(
+      'lane_closure moderate',
+    );
+  });
+});
+
+describe('situationItems with several lines', () => {
+  const read = (locationReference: unknown) =>
+    situationItems(
+      {
+        situation: {
+          situationRecord: {
+            idG: 'R1',
+            roadOrCarriagewayOrLaneManagementType: 'roadClosed',
+            validity: {},
+            locationReference,
+          },
+        },
+      },
+      { planned: true, now: NOW },
+    );
+
+  it('makes one item per separate stretch, each with its own words', () => {
+    const part = (posList: string, locationDescription: string, direction: string) => ({
+      gmlLineString: { posList },
+      supplementaryPositionalDescription: { locationDescription, roadName: 'A1' },
+      directionOnLinearSection: direction,
+    });
+    const items = read({
+      locationContainedInGroup: [
+        part('52.1 -0.5 52.2 -0.5', 'A1 northbound at Testtown', 'northBound'),
+        part('52.8 -0.5 52.7 -0.5', 'A1 southbound at Testford', 'southBound'),
+      ],
+    });
+    expect(items.map((i) => [i.id, i.where, i.direction, i.points.length])).toEqual([
+      ['nh:R1#1', 'A1 northbound at Testtown', 'northbound', 2],
+      ['nh:R1#2', 'A1 southbound at Testford', 'southbound', 2],
+    ]);
+  });
+
+  it('gives shared words to every stretch, and reads a list of lines under one key', () => {
+    const shared = {
+      locationDescription: 'A1 northbound',
+      roadName: 'A1',
+      direction: 'northBound',
+    };
+    const lines = ['52.1 -0.5 52.2 -0.5', '52.7 -0.5 52.8 -0.5'];
+    for (const location of [
+      { ...shared, posList: lines },
+      { ...shared, gmlLineString: lines.map((posList) => ({ posList })) },
+    ]) {
+      const items = read(location);
+      expect(items.map((i) => [i.id, i.road, i.where, i.direction])).toEqual([
+        ['nh:R1#1', 'A1', 'A1 northbound', 'northbound'],
+        ['nh:R1#2', 'A1', 'A1 northbound', 'northbound'],
+      ]);
+    }
+  });
+
+  it('joins lines that carry on from each other', () => {
+    const items = read({
+      roadName: 'A1',
+      gmlLineString: [{ posList: '52.1 -0.5 52.2 -0.5' }, { posList: '52.2 -0.5 52.3 -0.5' }],
+    });
+    expect(items.map((i) => [i.id, i.points.length])).toEqual([['nh:R1', 4]]);
+  });
+});

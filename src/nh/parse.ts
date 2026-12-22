@@ -1,8 +1,9 @@
-import { KM_PER_MILE, type Point } from '../geo/geo.js';
+import { distanceMiles, KM_PER_MILE, type Point } from '../geo/geo.js';
 import { parseInstant } from '../geo/time.js';
 import { nhDirection, normaliseRoad } from '../traffic/roads.js';
 import {
   NH_SOURCE,
+  type Direction,
   type Kind,
   type Severity,
   type Sign,
@@ -37,14 +38,119 @@ function pointsOf(location: Json): Point[] {
   return points.filter((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180);
 }
 
-function kindOf(management: string | undefined, cause: string | undefined, planned: boolean): Kind {
+/**
+ * The parts of a location that each hold one `posList`, each with whatever description, road and
+ * direction sit beside its own line. A location with one line (or none) comes back whole.
+ */
+function linesOf(location: Json): Json[] {
+  if (typeof location !== 'object' || location === null) return [location];
+  if ('posList' in location) {
+    const lines = list(location.posList).filter((line) => typeof line !== 'number');
+    return lines.length > 1 ? lines.map((line) => ({ ...location, posList: line })) : [location];
+  }
+  const holders = (Object.values(location) as Json[]).filter(
+    (v) => findFirst(v, 'posList') !== undefined,
+  );
+  const lines = holders.flatMap((v) => linesOf(v));
+  return lines.length > 1 ? lines : [location];
+}
+
+interface Stretch {
+  points: Point[];
+  road?: string;
+  direction?: Direction;
+  descriptions: string[];
+}
+
+function readStretch(location: Json): Stretch {
+  const descriptions = findAll(location, 'locationDescription')
+    .map((d) => text(d))
+    .filter((d): d is string => d !== undefined);
+  return {
+    points: pointsOf(location),
+    road: normaliseRoad(text(findFirst(location, 'roadName'))) ?? normaliseRoad(descriptions[0]),
+    direction: nhDirection(
+      text(findFirst(location, 'directionOnLinearSection')) ??
+        text(findFirst(location, 'direction')),
+    ),
+    descriptions,
+  };
+}
+
+/** Lines whose ends are this close (about 50 m) are one stretch sent in pieces. */
+const JOIN_MILES = 0.03;
+
+/**
+ * The separate stretches of road in a location. Joining two apart would read as the road between
+ * them being closed too. What only the location as a whole says (a description beside the list of
+ * lines, say) goes to every stretch; what one line says about itself doesn't go to the others.
+ */
+function stretchesOf(location: Json): Stretch[] {
+  const whole = readStretch(location);
+  const parts = linesOf(location)
+    .map((line) => readStretch(line))
+    .filter((p) => p.points.length > 0);
+  if (parts.length < 2) return whole.points.length === 0 ? [] : [whole];
+  const shared = {
+    direction: parts.some((p) => p.direction !== undefined) ? undefined : whole.direction,
+    descriptions: parts.some((p) => p.descriptions.length > 0) ? [] : whole.descriptions,
+  };
+  const out: Stretch[] = [];
+  for (const part of parts) {
+    const stretch: Stretch = {
+      points: part.points,
+      // A record is about one road, so another line's road is a better guess than none.
+      road: part.road ?? whole.road,
+      direction: part.direction ?? shared.direction,
+      descriptions: part.descriptions.length > 0 ? part.descriptions : shared.descriptions,
+    };
+    const last = out[out.length - 1];
+    if (last !== undefined && continues(last, stretch)) last.points.push(...stretch.points);
+    else out.push(stretch);
+  }
+  return out;
+}
+
+/** Does `b` carry on from the end of `a`: same road, direction and words, no gap? */
+function continues(a: Stretch, b: Stretch): boolean {
+  return (
+    a.road === b.road &&
+    a.direction === b.direction &&
+    a.descriptions[0] === b.descriptions[0] &&
+    distanceMiles(a.points[a.points.length - 1] as Point, b.points[0] as Point) <= JOIN_MILES
+  );
+}
+
+/** "lane 1 closure", "lane 4,3,2 Closure", "lanes 1 and 2 closed", "lane closure". */
+const LANE_CLOSURE =
+  /(?<!\b(?:no|without)\s)\blanes?\b(?:[\s\d,&+/-]|\band\b|\bto\b|\bhard shoulder\b)*\bclos(?:ures?|ed)\b/i;
+/** "Carriageway closure", "exit slip road closure", "full closure". */
+const FULL_CLOSURE = /(?<!\b(?:no|without)\s)\b(?:carriageway|road|full)\s+(?:closures?|closed)\b/i;
+
+/** What NH's own words say is closed, for records whose management type doesn't. */
+function closureInWords(comments: readonly string[]): 'closure' | 'lane_closure' | undefined {
+  if (comments.some((c) => FULL_CLOSURE.test(c))) return 'closure';
+  return comments.some((c) => LANE_CLOSURE.test(c)) ? 'lane_closure' : undefined;
+}
+
+function kindOf(
+  management: string | undefined,
+  cause: string | undefined,
+  planned: boolean,
+  comments: readonly string[],
+): Kind {
   const m = (management ?? '').toLowerCase();
   if (m.includes('roadclosed') || m.includes('carriagewayclosure')) return 'closure';
   if (/lane|narrow|contraflow|alternate/.test(m)) return 'lane_closure';
+  const said = closureInWords(comments);
+  // overnightClosures, intermittentShortTermClosures: something is closed, but the type doesn't
+  // say what. Without words to say it's the whole road, don't claim that.
+  if (m.includes('closure')) return said ?? 'lane_closure';
   const c = (cause ?? '').toLowerCase();
   if (c.includes('accident')) return 'accident';
   if (c.includes('vehicle') && c.includes('breakdown')) return 'broken_down_vehicle';
   if (c.includes('weather') || c.includes('flood')) return 'weather';
+  if (said !== undefined) return said;
   return planned || c.includes('roadwork') || c.includes('maintenance') ? 'roadworks' : 'other';
 }
 
@@ -78,8 +184,9 @@ export function situationItems(
   for (const situation of objectsWith(payload(body), 'situationRecord')) {
     for (const raw of list(situation.situationRecord)) {
       try {
-        const item = recordItem(raw, situation, options.planned);
-        if (item !== undefined && current(item, options.now)) items.push(item);
+        for (const item of recordItems(raw, situation, options.planned)) {
+          if (current(item, options.now)) items.push(item);
+        }
       } catch {
         // A record we can't read: skip it.
       }
@@ -102,19 +209,16 @@ function current(item: TrafficItem, now: number): boolean {
   return !(underWay && item.lastUpdated !== undefined && now - item.lastUpdated > STALE_AFTER_MS);
 }
 
-function recordItem(
-  raw: Json,
-  situation: Record<string, Json>,
-  planned: boolean,
-): TrafficItem | undefined {
+/** One item per separate stretch of road in the record: nearly always just one. */
+function recordItems(raw: Json, situation: Record<string, Json>, planned: boolean): TrafficItem[] {
   const record = unwrapRecord(raw);
-  if (record === undefined) return undefined;
+  if (record === undefined) return [];
   const r = record.body;
   const location = r.locationReference ?? findFirst(r, 'locationReference');
-  const points = pointsOf(location ?? r);
-  if (points.length === 0) return undefined;
+  const stretches = stretchesOf(location ?? r);
+  if (stretches.length === 0) return [];
   const id = text(r.idG) ?? text(r.id) ?? text(situation.idG) ?? text(situation.id);
-  if (id === undefined) return undefined;
+  if (id === undefined) return [];
 
   const speedKmh = number(findFirst(r, 'temporarySpeedLimit'));
   const isSpeed =
@@ -122,21 +226,11 @@ function recordItem(
   const management = text(findFirst(r, 'roadOrCarriagewayOrLaneManagementType'));
   const cause =
     text(findFirst(findFirst(r, 'cause'), 'causeType')) ?? text(findFirst(r, 'causeType'));
-  const kind: Kind = isSpeed ? 'speed_limit' : kindOf(management, cause, planned);
-
-  const descriptions = findAll(location, 'locationDescription')
-    .map((d) => text(d))
-    .filter((d): d is string => d !== undefined);
   const comments = findAll(r, 'generalPublicComment')
     .flatMap((c) => list(c))
     .map((c) => text(findFirst(c, 'comment') ?? c))
     .filter((c): c is string => c !== undefined);
-  const roadText = text(findFirst(location, 'roadName'));
-  const road =
-    normaliseRoad(roadText) ?? normaliseRoad(descriptions[0]) ?? normaliseRoad(comments[0]);
-  const direction = nhDirection(
-    text(findFirst(location, 'directionOnLinearSection')) ?? text(findFirst(location, 'direction')),
-  );
+  const kind: Kind = isSpeed ? 'speed_limit' : kindOf(management, cause, planned, comments);
   const validity = r.validity ?? findFirst(r, 'validity');
   const starts = parseInstant(text(findFirst(validity, 'overallStartTime')));
   const status = text(findFirst(validity, 'validityStatus'));
@@ -150,35 +244,40 @@ function recordItem(
   const probability = text(findFirst(r, 'probabilityOfOccurrence'));
   const compliance = text(findFirst(r, 'complianceOption'));
 
-  const fallbackWhere = [road, direction].filter((x) => x !== undefined).join(' ');
-  const where = descriptions[0] ?? (fallbackWhere === '' ? undefined : fallbackWhere);
-  const description =
-    comments.find((c) => c !== where) ??
-    (isSpeed && speedKmh !== undefined
-      ? `${Math.round(speedKmh / KM_PER_MILE)} mph temporary speed limit`
-      : [words(management), cause === undefined ? undefined : `(${words(cause)})`]
-          .filter((x) => x !== undefined)
-          .join(' ') || undefined);
+  return stretches.map((stretch, index) => {
+    const road = stretch.road ?? normaliseRoad(comments[0]);
+    const { direction, descriptions, points } = stretch;
+    const fallbackWhere = [road, direction].filter((x) => x !== undefined).join(' ');
+    const where = descriptions[0] ?? (fallbackWhere === '' ? undefined : fallbackWhere);
+    const description =
+      comments.find((c) => c !== where) ??
+      (isSpeed && speedKmh !== undefined
+        ? `${Math.round(speedKmh / KM_PER_MILE)} mph temporary speed limit`
+        : [words(management), cause === undefined ? undefined : `(${words(cause)})`]
+            .filter((x) => x !== undefined)
+            .join(' ') || undefined);
 
-  return {
-    id: `nh:${id}`,
-    sources: [NH_SOURCE],
-    kind,
-    severity: SEVERITY_BY_KIND[kind] ?? (planned ? 'minor' : 'unknown'),
-    ...(road === undefined ? {} : { road }),
-    ...(direction === undefined ? {} : { direction }),
-    ...(where === undefined ? {} : { where }),
-    ...(description === undefined ? {} : { description }),
-    ...(starts === undefined ? {} : { starts }),
-    ...(ends === undefined ? {} : { ends }),
-    ...(updated === undefined ? {} : { lastUpdated: updated }),
-    ...(status === undefined ? {} : { status }),
-    ...(speedKmh === undefined ? {} : { speedLimitMph: Math.round(speedKmh / KM_PER_MILE) }),
-    ...(compliance === undefined ? {} : { compliance }),
-    ...(probability === undefined ? {} : { confidence: probability }),
-    planned,
-    points,
-  };
+    return {
+      // The store keeps one item per id, so stretches of one record need their own.
+      id: stretches.length === 1 ? `nh:${id}` : `nh:${id}#${index + 1}`,
+      sources: [NH_SOURCE],
+      kind,
+      severity: SEVERITY_BY_KIND[kind] ?? (planned ? 'minor' : 'unknown'),
+      ...(road === undefined ? {} : { road }),
+      ...(direction === undefined ? {} : { direction }),
+      ...(where === undefined ? {} : { where }),
+      ...(description === undefined ? {} : { description }),
+      ...(starts === undefined ? {} : { starts }),
+      ...(ends === undefined ? {} : { ends }),
+      ...(updated === undefined ? {} : { lastUpdated: updated }),
+      ...(status === undefined ? {} : { status }),
+      ...(speedKmh === undefined ? {} : { speedLimitMph: Math.round(speedKmh / KM_PER_MILE) }),
+      ...(compliance === undefined ? {} : { compliance }),
+      ...(probability === undefined ? {} : { confidence: probability }),
+      planned,
+      points,
+    };
+  });
 }
 
 /** Pictogram codes NH puts in text lines, like "[hca1]". Their meanings aren't published. */

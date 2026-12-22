@@ -34,6 +34,13 @@ export interface NhClientOptions {
   spacingMs?: number;
 }
 
+interface Page {
+  body: unknown;
+  next?: URL;
+  /** There was a next-page link, but not one `nextUrl` will follow. */
+  refused: boolean;
+}
+
 /**
  * National Highways' Developer Portal APIs (Closures v2, DVMS, Speed Managed Areas) as DATEX II
  * JSON. One queue for every feed: requests are serial and spaced so the key stays under 10
@@ -61,8 +68,9 @@ export class NhClient {
   }
 
   /**
-   * Every page of `path` with `params`, in order. `truncated` is true when paging was stopped at
-   * MAX_PAGES with more to come, so the pages are not the whole feed.
+   * Every page of `path` with `params`, in order. `truncated` is true when there was more to come
+   * that we didn't get (paging stopped at MAX_PAGES, or the next-page link was one we won't
+   * follow), so the pages are not the whole feed.
    */
   async fetchAll(
     path: string,
@@ -79,20 +87,25 @@ export class NhClient {
         truncated = true;
         break;
       }
-      const { body, next } = await this.#enqueue(url);
+      const { body, next, refused } = await this.#enqueue(url);
       pages.push(body);
+      if (refused) {
+        // Not the link itself: it's NH's text, and could hold anything.
+        this.#logger.warn('nh next page link refused', { path, pages: pages.length });
+        truncated = true;
+      }
       url = next;
     }
     return { pages, truncated };
   }
 
-  #enqueue(url: URL): Promise<{ body: unknown; next?: URL }> {
+  #enqueue(url: URL): Promise<Page> {
     const run = this.#queue.then(() => this.#get(url));
     this.#queue = run.catch(() => undefined);
     return run;
   }
 
-  async #get(url: URL): Promise<{ body: unknown; next?: URL }> {
+  async #get(url: URL): Promise<Page> {
     const wait = this.#lastRequestAt + this.#spacingMs - this.#now();
     if (wait > 0) await this.#sleep(wait);
     this.#lastRequestAt = this.#now();
@@ -133,7 +146,9 @@ export class NhClient {
     } catch {
       throw new NhError('upstream', 'National Highways sent an answer we could not read');
     }
-    return { body, next: nextUrl(res.headers.get('x-next'), url) };
+    const link = res.headers.get('x-next');
+    const next = nextUrl(link, url);
+    return { body, next, refused: next === undefined && (link ?? '').trim() !== '' };
   }
 
   toJSON(): string {
