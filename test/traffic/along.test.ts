@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../../src/geo/geo.js';
-import { alongRoute } from '../../src/traffic/along.js';
+import { alongRoute, oppositeDirection } from '../../src/traffic/along.js';
 import { dedupeItems } from '../../src/traffic/dedupe.js';
 import { byImpact, impactScore } from '../../src/traffic/impact.js';
 import type { TrafficItem } from '../../src/traffic/types.js';
@@ -114,6 +114,99 @@ describe('alongRoute', () => {
     expect(alongRoute(item({ points: [{ lat: 52.6 + 0.3 * MILE_LAT, lon: -0.5 }] }), route)).toBe(
       false,
     );
+  });
+
+  it('checks an NH direction where the route shares the road, not past where it turned off', () => {
+    // North up the A-road for 3 miles, then off to the west. The closure runs on north for 9.
+    const drive: Point[] = [
+      ...Array.from({ length: 31 }, (_, i) => ({ lat: 52.5 + (i * 0.1) / 69, lon: -0.5 })),
+      ...Array.from({ length: 30 }, (_, i) => ({ lat: 52.5 + 3 / 69, lon: -0.505 - i * 0.005 })),
+    ];
+    const nh = (direction: TrafficItem['direction'], spacing: number) =>
+      item({
+        sources: ['National Highways'],
+        kind: 'closure',
+        direction,
+        points: Array.from({ length: Math.round(9 / spacing) + 1 }, (_, i) => ({
+          lat: 52.5 + (i * spacing) / 69,
+          lon: -0.5,
+        })),
+      });
+    // Drawn coarsely, and with points so close that single pieces are too short for a heading.
+    for (const spacing of [3, 0.3, 0.009]) {
+      expect(alongRoute(nh('southbound', spacing), drive)).toBe(false);
+      expect(alongRoute(nh('northbound', spacing), drive)).toBe(true);
+    }
+  });
+
+  it('keeps a closure just before or just after a sharp turn', () => {
+    // East for 4 miles, then hard back to the north-west, with sparse route points.
+    const corner = { lat: 52.6, lon: -0.5 };
+    const drive: Point[] = [
+      { lat: 52.6, lon: -0.6 },
+      { lat: 52.6, lon: -0.55 },
+      corner,
+      { lat: 52.63, lon: -0.55 },
+      { lat: 52.66, lon: -0.6 },
+    ];
+    const before = [{ lat: 52.6, lon: -0.505 }, corner];
+    const after = [corner, { lat: 52.603, lon: -0.505 }];
+    expect(alongRoute(item({ points: before }), drive)).toBe(true);
+    expect(alongRoute(item({ points: after }), drive)).toBe(true);
+    expect(alongRoute(item({ points: [...before].reverse() }), drive)).toBe(false);
+    expect(alongRoute(item({ points: [...after].reverse() }), drive)).toBe(false);
+  });
+});
+
+describe('ring roads', () => {
+  // Rough junction positions, clockwise.
+  const M25: Point[] = [
+    [51.68, -0.04],
+    [51.68, 0.12],
+    [51.6, 0.26],
+    [51.485, 0.27],
+    [51.395, 0.17],
+    [51.28, 0.15],
+    [51.262, -0.06],
+    [51.264, -0.195],
+    [51.317, -0.45],
+    [51.407, -0.54],
+    [51.497, -0.495],
+    [51.57, -0.51],
+    [51.66, -0.535],
+    [51.72, -0.38],
+    [51.685, -0.22],
+  ].map(([lat, lon]) => ({ lat: lat as number, lon: lon as number }));
+  const M60: Point[] = Array.from({ length: 12 }, (_, i) => ({
+    lat: 53.474 + 0.084 * Math.cos((i * Math.PI) / 6),
+    lon: -2.25 + 0.14 * Math.sin((i * Math.PI) / 6),
+  }));
+
+  it.each([
+    ['M25', M25],
+    ['M60', M60],
+  ])('tells the two carriageways of the %s apart all the way round', (_name, ring) => {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i] as Point;
+      const b = ring[(i + 1) % ring.length] as Point;
+      const sign = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
+      const nh = (direction: TrafficItem['direction']) =>
+        item({ sources: ['National Highways'], kind: 'closure', direction, points: [a, b] });
+
+      expect(oppositeDirection('clockwise', [a, b], sign)).toBe(false);
+      expect(oppositeDirection('anticlockwise', [a, b], sign)).toBe(true);
+      expect(oppositeDirection('clockwise', [b, a], sign)).toBe(true);
+      expect(oppositeDirection('anticlockwise', [b, a], sign)).toBe(false);
+      expect(alongRoute(nh('clockwise'), [a, b])).toBe(true);
+      expect(alongRoute(nh('anticlockwise'), [a, b])).toBe(false);
+      expect(alongRoute(nh('clockwise'), [b, a])).toBe(false);
+      expect(alongRoute(nh('anticlockwise'), [b, a])).toBe(true);
+    }
+  });
+
+  it('keeps an item on a ring it does not know', () => {
+    expect(oppositeDirection('clockwise', route, { lat: 52.6, lon: -0.5 })).toBe(false);
+    expect(oppositeDirection('anticlockwise', route, { lat: 52.6, lon: -0.5 })).toBe(false);
   });
 });
 
