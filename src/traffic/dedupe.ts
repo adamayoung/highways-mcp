@@ -1,5 +1,6 @@
 import { HOUR_MS } from '../geo/time.js';
-import { distanceMiles, distanceToLineMiles, type Point } from '../geo/geo.js';
+import type { Point } from '../geo/geo.js';
+import { lineMiles, linesOf, milesToItem } from './geometry.js';
 import { baseRoad } from './roads.js';
 import type { TrafficItem } from './types.js';
 
@@ -9,23 +10,21 @@ const SAME_PLACE_MILES = 0.19;
 const hourOf = (ms: number | undefined) =>
   ms === undefined ? 'x' : String(Math.round(ms / HOUR_MS));
 
-function lengthMiles(points: readonly Point[]): number {
-  let total = 0;
-  for (let i = 0; i + 1 < points.length; i++) {
-    total += distanceMiles(points[i] as Point, points[i + 1] as Point);
-  }
-  return total;
-}
+const itemMiles = (item: TrafficItem) =>
+  linesOf(item).reduce((sum, line) => sum + lineMiles(line), 0);
 
 /** Is every part of `inner` (its points and the middle of each piece) on `outer`? */
-function coveredBy(inner: readonly Point[], outer: readonly Point[]): boolean {
-  const probes: Point[] = [...inner];
-  for (let i = 0; i + 1 < inner.length; i++) {
-    const a = inner[i] as Point;
-    const b = inner[i + 1] as Point;
-    probes.push({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
+function coveredBy(inner: TrafficItem, outer: TrafficItem): boolean {
+  const probes: Point[] = [];
+  for (const line of linesOf(inner)) {
+    probes.push(...line);
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i] as Point;
+      const b = line[i + 1] as Point;
+      probes.push({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
+    }
   }
-  return probes.every((p) => distanceToLineMiles(p, outer) <= SAME_PLACE_MILES);
+  return probes.every((p) => milesToItem(p, outer) <= SAME_PLACE_MILES);
 }
 
 /**
@@ -57,7 +56,7 @@ export function dedupeItems(items: readonly TrafficItem[]): TrafficItem[] {
   for (const group of groups.values()) {
     const kept: TrafficItem[] = [];
     const longestFirst = group
-      .map((item) => ({ item, length: lengthMiles(item.points) }))
+      .map((item) => ({ item, length: itemMiles(item) }))
       .sort(
         (a, b) =>
           b.length - a.length ||
@@ -65,7 +64,7 @@ export function dedupeItems(items: readonly TrafficItem[]): TrafficItem[] {
           a.item.id.localeCompare(b.item.id),
       );
     for (const { item } of longestFirst) {
-      if (!kept.some((k) => coveredBy(item.points, k.points))) kept.push(item);
+      if (!kept.some((k) => coveredBy(item, k))) kept.push(item);
     }
     out.push(...kept);
   }
@@ -115,7 +114,7 @@ function overrides(lower: TrafficItem, limit: TrafficItem): boolean {
     lower.direction !== limit.direction
   )
     return false;
-  return timesOverlap(lower, limit) && coveredBy(limit.points, lower.points);
+  return timesOverlap(lower, limit) && coveredBy(limit, lower);
 }
 
 /**

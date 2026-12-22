@@ -67,6 +67,11 @@ export interface TrafficItem {
   relatedTo?: string;
   /** Geometry: a point or a line. Never sent to clients. */
   points: Point[];
+  /**
+   * Every line, when NH draws one closure as several that don't join up (carriageway and slip
+   * roads, say). `points` is then the longest. Read with `linesOf`.
+   */
+  lines?: Point[][];
 }
 
 /** A gantry or roadside sign from DVMS. */

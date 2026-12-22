@@ -91,8 +91,11 @@ fixture test per feed.
   know which type NH sends, so `kindOf` falls back to the words of the public comment. A sample
   would settle it. DATEX's `overnightClosures` and `intermittentShortTermClosures` don't say what
   is closed, so they're lane closures unless the comment says carriageway, road or full closure.
-- A location can hold several `posList`s in DATEX (not seen from NH). Each separate stretch
-  becomes its own item, `nh:ID#1`, `nh:ID#2`; lines that carry on from each other are joined.
+- One closure's location is often many `posList`s (seen live 2026-12-22: over 30 for "M25
+  clockwise Jct 23 to Jct 25 carriageway and slip road closure"), in no order, each with its own
+  description. `stretchesOf` makes one item per road and carriageway, with every line in
+  `TrafficItem.lines`; only pieces that touch are joined. A record covering both carriageways
+  becomes `nh:ID#1` and `nh:ID#2`.
 - Unplanned NH records were about 20 minutes old at best, so TomTom is fresher for new
   incidents.
 - Where planned and unplanned speed limits overlap, NH say show the lower.

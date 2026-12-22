@@ -1,5 +1,6 @@
-import { bearing, headingGap, lineToLineMiles } from '../geo/geo.js';
+import { bearing, headingGap } from '../geo/geo.js';
 import { keepLowerSpeedLimits } from './dedupe.js';
+import { milesBetween } from './geometry.js';
 import { baseRoad } from './roads.js';
 import {
   type Direction,
@@ -37,7 +38,7 @@ function samePlace(a: TrafficItem, b: TrafficItem): boolean {
     b.road !== undefined &&
     // A1 and A1(M) are named either way by the two sources for the same stretch.
     baseRoad(a.road) === baseRoad(b.road) &&
-    lineToLineMiles(a.points, b.points) <= SAME_PLACE_MILES &&
+    milesBetween(a, b) <= SAME_PLACE_MILES &&
     timesOverlap(a, b)
   );
 }

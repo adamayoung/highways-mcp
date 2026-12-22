@@ -67,7 +67,8 @@ src/nh/       client.ts (queue, x-next paging), datex.ts (forgiving DATEX reader
               (situations -> TrafficItem, DVMS -> Sign), store.ts (NhStore polling schedule)
 src/traffic/  types.ts (TrafficItem, Sign), roads.ts (road numbers, directions), merge.ts
               (TomTom + NH de-duplication), dedupe.ts (NH duplicates), impact.ts (ranking by
-              delay, kind and road class), along.ts (is an item on the route, in its direction)
+              delay, kind and road class), along.ts (is an item on the route, in its direction),
+              geometry.ts (items drawn with several lines)
 src/geo/      geo.ts (distances, boxes, bearings), time.ts (UK time)
 src/tools/    route.ts (route_check, get_travel_time), incidents.ts, closures.ts, signs.ts,
               status.ts, shared.ts (places, item views, attribution), result.ts (errors)
