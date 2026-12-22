@@ -1,5 +1,5 @@
 import { boxAreaKm2, round4, type BBox } from '../geo/geo.js';
-import { DAY_MS, londonIso, MINUTE_MS } from '../geo/time.js';
+import { DAY_MS, HOUR_MS, londonIso, MINUTE_MS } from '../geo/time.js';
 import type { TrafficItem } from '../traffic/types.js';
 import type { Logger } from '../util/logger.js';
 import { type BudgetStatus, type TomTomApi, TomTomBudget } from './budget.js';
@@ -71,7 +71,8 @@ export class TomTomService implements TomTomSource {
   readonly #cache: MaxAgeCache;
   readonly #logger: Logger;
   readonly #now: () => number;
-  #attribution: { text: string; at: number } | undefined;
+  /** The notice in use, when to ask for it again, and when TomTom last really sent it. */
+  #attribution: { text: string; refreshAt: number; fetchedAt?: number } | undefined;
   #attributionLoading: Promise<string> | undefined;
   #lastError: string | undefined;
 
@@ -161,7 +162,7 @@ export class TomTomService implements TomTomSource {
 
   async attribution(): Promise<string> {
     const now = this.#now();
-    if (this.#attribution !== undefined && now - this.#attribution.at < ATTRIBUTION_MS) {
+    if (this.#attribution !== undefined && now < this.#attribution.refreshAt) {
       return this.#attribution.text;
     }
     const client = this.#client;
@@ -172,12 +173,15 @@ export class TomTomService implements TomTomSource {
       try {
         this.#budget.take('copyrights');
         const loaded = await client.copyrights();
-        const caption = copyrightsCaption(loaded.value) ?? fallbackAttribution(now);
+        const caption = copyrightsCaption(loaded.value);
+        if (caption === undefined) {
+          throw new TomTomError('upstream', 'TomTom sent a copyright notice we could not read');
+        }
         // A daily refresh of TomTom's own notice, not a cached Result.
         const text = /all rights reserved/i.test(caption)
           ? caption
           : `${caption} All rights reserved.`;
-        this.#attribution = { text, at: now };
+        this.#attribution = { text, refreshAt: now + ATTRIBUTION_MS, fetchedAt: now };
         return text;
       } catch (error) {
         this.#logger.warn('tomtom copyrights failed', {
@@ -185,7 +189,7 @@ export class TomTomService implements TomTomSource {
         });
         // Try again in an hour rather than on every call.
         const text = this.#attribution?.text ?? fallbackAttribution(now);
-        this.#attribution = { text, at: now - ATTRIBUTION_MS + 60 * MINUTE_MS };
+        this.#attribution = { ...this.#attribution, text, refreshAt: now + HOUR_MS };
         return text;
       } finally {
         this.#attributionLoading = undefined;
@@ -199,9 +203,9 @@ export class TomTomService implements TomTomSource {
       configured: this.configured,
       budget: this.#budget.status(),
       lastCacheControl: { ...this.#client?.lastCacheControl },
-      ...(this.#attribution === undefined
+      ...(this.#attribution?.fetchedAt === undefined
         ? {}
-        : { attributionFetchedAt: londonIso(this.#attribution.at) }),
+        : { attributionFetchedAt: londonIso(this.#attribution.fetchedAt) }),
       ...(this.#lastError === undefined ? {} : { lastError: this.#lastError }),
     };
   }
