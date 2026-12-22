@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { distanceMiles, distanceToLineMiles, inUk, type Point } from '../geo/geo.js';
+import { distanceMiles, inUk, type Point } from '../geo/geo.js';
+import { milesToItem } from '../traffic/geometry.js';
 import { HOUR_MS, londonIso, MINUTE_MS, parseUserTime } from '../geo/time.js';
 import { LocationError, type Place } from '../location/postcodes.js';
 import type { ToolContext } from '../mcp/context.js';
@@ -227,7 +228,7 @@ export function missingNote(context: ToolContext, missing: readonly FeedName[]):
 
 /** Items within `miles` of a point. */
 export function near(items: readonly TrafficItem[], point: Point, miles: number): TrafficItem[] {
-  return items.filter((i) => distanceToLineMiles(point, i.points) <= miles);
+  return items.filter((i) => milesToItem(point, i) <= miles);
 }
 
 export function minutesAgo(context: ToolContext, ms: number | undefined): number | undefined {
@@ -236,8 +237,7 @@ export function minutesAgo(context: ToolContext, ms: number | undefined): number
 
 /** An item as answers show it. Geometry stays on the server. */
 export function itemView(context: ToolContext, item: TrafficItem, from?: Point) {
-  const distance =
-    from === undefined ? undefined : Math.round(distanceToLineMiles(from, item.points) * 10) / 10;
+  const distance = from === undefined ? undefined : Math.round(milesToItem(from, item) * 10) / 10;
   return {
     kind: item.kind,
     severity: item.severity,
@@ -386,7 +386,7 @@ export function summariseItems(items: readonly TrafficItem[], top = 3): string {
 
 /** The distance from a point to an item, for sorting. */
 export function distanceTo(item: TrafficItem, point: Point): number {
-  return distanceToLineMiles(point, item.points);
+  return milesToItem(point, item);
 }
 
 export { distanceMiles };

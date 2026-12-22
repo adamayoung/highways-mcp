@@ -8,6 +8,7 @@ import {
   subdivide,
   type Point,
 } from '../geo/geo.js';
+import { linesOf } from './geometry.js';
 import type { Direction, TrafficItem } from './types.js';
 import { NH_SOURCE } from './types.js';
 
@@ -109,9 +110,18 @@ export function oppositeDirection(
  *   carriageway. NH geometry order isn't reliable, so NH lines may run either way and their
  *   named direction (northbound, clockwise...) is checked against the route instead, over the
  *   stretch they share: elsewhere the route may have turned off and say nothing about it.
+ *
+ * An item drawn with several lines is on the route if any one of them is.
  */
 export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean {
-  const pts = item.points;
+  return linesOf(item).some((line) => lineAlongRoute(item, line, route));
+}
+
+function lineAlongRoute(
+  item: TrafficItem,
+  pts: readonly Point[],
+  route: readonly Point[],
+): boolean {
   if (pts.length === 0 || route.length === 0) return false;
   // A cheap first cut: the item's own box must touch the route's. Not "a vertex inside the
   // route's box": a long closure drawn with two points has none near a short trip through it.

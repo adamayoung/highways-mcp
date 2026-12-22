@@ -1,5 +1,6 @@
-import { distanceMiles, KM_PER_MILE, type Point } from '../geo/geo.js';
+import { KM_PER_MILE, type Point } from '../geo/geo.js';
 import { parseInstant } from '../geo/time.js';
+import { joinLines, lineMiles } from '../traffic/geometry.js';
 import { nhDirection, normaliseRoad } from '../traffic/roads.js';
 import {
   NH_SOURCE,
@@ -42,7 +43,7 @@ function pointsOf(location: Json): Point[] {
  * The parts of a location that each hold one `posList`, each with whatever description, road and
  * direction sit beside its own line. A location with one line (or none) comes back whole.
  */
-function linesOf(location: Json): Json[] {
+function partsOf(location: Json): Json[] {
   if (typeof location !== 'object' || location === null) return [location];
   if ('posList' in location) {
     const lines = list(location.posList).filter((line) => typeof line !== 'number');
@@ -51,18 +52,19 @@ function linesOf(location: Json): Json[] {
   const holders = (Object.values(location) as Json[]).filter(
     (v) => findFirst(v, 'posList') !== undefined,
   );
-  const lines = holders.flatMap((v) => linesOf(v));
+  const lines = holders.flatMap((v) => partsOf(v));
   return lines.length > 1 ? lines : [location];
 }
 
+/** One carriageway of one road in a location. */
 interface Stretch {
-  points: Point[];
+  lines: Point[][];
   road?: string;
   direction?: Direction;
   descriptions: string[];
 }
 
-function readStretch(location: Json): Stretch {
+function readPart(location: Json) {
   const descriptions = findAll(location, 'locationDescription')
     .map((d) => text(d))
     .filter((d): d is string => d !== undefined);
@@ -77,48 +79,51 @@ function readStretch(location: Json): Stretch {
   };
 }
 
-/** Lines whose ends are this close (about 50 m) are one stretch sent in pieces. */
-const JOIN_MILES = 0.03;
-
 /**
- * The separate stretches of road in a location. Joining two apart would read as the road between
- * them being closed too. What only the location as a whole says (a description beside the list of
- * lines, say) goes to every stretch; what one line says about itself doesn't go to the others.
+ * What a location covers, by road and carriageway. NH cuts one closure into many pieces (over 30
+ * seen live), in no order, each describing only itself: "M25 clockwise within J24", "M25 J25
+ * clockwise exit". Pieces on one carriageway are one stretch with several lines; the words are
+ * the longest piece's. Lines that don't touch are kept apart, never joined across a gap.
  */
 function stretchesOf(location: Json): Stretch[] {
-  const whole = readStretch(location);
-  const parts = linesOf(location)
-    .map((line) => readStretch(line))
+  const whole = readPart(location);
+  const parts = partsOf(location)
+    .map((line) => readPart(line))
     .filter((p) => p.points.length > 0);
-  if (parts.length < 2) return whole.points.length === 0 ? [] : [whole];
-  const shared = {
-    direction: parts.some((p) => p.direction !== undefined) ? undefined : whole.direction,
-    descriptions: parts.some((p) => p.descriptions.length > 0) ? [] : whole.descriptions,
-  };
-  const out: Stretch[] = [];
-  for (const part of parts) {
-    const stretch: Stretch = {
-      points: part.points,
-      // A record is about one road, so another line's road is a better guess than none.
-      road: part.road ?? whole.road,
-      direction: part.direction ?? shared.direction,
-      descriptions: part.descriptions.length > 0 ? part.descriptions : shared.descriptions,
-    };
-    const last = out[out.length - 1];
-    if (last !== undefined && continues(last, stretch)) last.points.push(...stretch.points);
-    else out.push(stretch);
+  if (parts.length < 2) {
+    const { points, ...rest } = whole;
+    return points.length === 0 ? [] : [{ ...rest, lines: [points] }];
   }
-  return out;
-}
-
-/** Does `b` carry on from the end of `a`: same road, direction and words, no gap? */
-function continues(a: Stretch, b: Stretch): boolean {
-  return (
-    a.road === b.road &&
-    a.direction === b.direction &&
-    a.descriptions[0] === b.descriptions[0] &&
-    distanceMiles(a.points[a.points.length - 1] as Point, b.points[0] as Point) <= JOIN_MILES
-  );
+  // A piece that doesn't name its road or direction goes with the first that does.
+  const direction = parts.find((p) => p.direction !== undefined)?.direction ?? whole.direction;
+  const groups = new Map<string, typeof parts>();
+  for (const part of parts) {
+    const placed = {
+      ...part,
+      road: part.road ?? whole.road,
+      direction: part.direction ?? direction,
+    };
+    const key = `${placed.road ?? ''}|${placed.direction ?? ''}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [placed]);
+    else group.push(placed);
+  }
+  const wordless = parts.every((p) => p.descriptions.length === 0);
+  return [...groups.values()].map((group) => {
+    const longest = group
+      .filter((p) => p.descriptions.length > 0)
+      .reduce<(typeof parts)[number] | undefined>(
+        (best, p) =>
+          best === undefined || lineMiles(p.points) > lineMiles(best.points) ? p : best,
+        undefined,
+      );
+    return {
+      road: group[0]?.road,
+      direction: group[0]?.direction,
+      descriptions: longest?.descriptions ?? (wordless ? whole.descriptions : []),
+      lines: joinLines(group.map((p) => p.points)).sort((a, b) => lineMiles(b) - lineMiles(a)),
+    };
+  });
 }
 
 /** "lane 1 closure", "lane 4,3,2 Closure", "lanes 1 and 2 closed", "lane closure". */
@@ -209,7 +214,7 @@ function current(item: TrafficItem, now: number): boolean {
   return !(underWay && item.lastUpdated !== undefined && now - item.lastUpdated > STALE_AFTER_MS);
 }
 
-/** One item per separate stretch of road in the record: nearly always just one. */
+/** One item per carriageway in the record: nearly always just one. */
 function recordItems(raw: Json, situation: Record<string, Json>, planned: boolean): TrafficItem[] {
   const record = unwrapRecord(raw);
   if (record === undefined) return [];
@@ -246,7 +251,7 @@ function recordItems(raw: Json, situation: Record<string, Json>, planned: boolea
 
   return stretches.map((stretch, index) => {
     const road = stretch.road ?? normaliseRoad(comments[0]);
-    const { direction, descriptions, points } = stretch;
+    const { direction, descriptions, lines } = stretch;
     const fallbackWhere = [road, direction].filter((x) => x !== undefined).join(' ');
     const where = descriptions[0] ?? (fallbackWhere === '' ? undefined : fallbackWhere);
     const description =
@@ -258,7 +263,7 @@ function recordItems(raw: Json, situation: Record<string, Json>, planned: boolea
             .join(' ') || undefined);
 
     return {
-      // The store keeps one item per id, so stretches of one record need their own.
+      // The store keeps one item per id, so each carriageway in a record needs its own.
       id: stretches.length === 1 ? `nh:${id}` : `nh:${id}#${index + 1}`,
       sources: [NH_SOURCE],
       kind,
@@ -275,7 +280,8 @@ function recordItems(raw: Json, situation: Record<string, Json>, planned: boolea
       ...(compliance === undefined ? {} : { compliance }),
       ...(probability === undefined ? {} : { confidence: probability }),
       planned,
-      points,
+      points: lines[0] ?? [],
+      ...(lines.length > 1 ? { lines } : {}),
     };
   });
 }

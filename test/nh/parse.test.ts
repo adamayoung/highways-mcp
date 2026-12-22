@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { signs, signText, situationItems } from '../../src/nh/parse.js';
+import { near } from '../../src/tools/shared.js';
+import { alongRoute } from '../../src/traffic/along.js';
+import { dedupeItems } from '../../src/traffic/dedupe.js';
+import type { TrafficItem } from '../../src/traffic/types.js';
 import { nhPlannedClosures, nhSigns, nhSpeedAreas, nhUnplannedClosures, NOW } from '../fixtures.js';
 
 describe('situationItems', () => {
@@ -242,25 +246,56 @@ describe('situationItems with several lines', () => {
       { planned: true, now: NOW },
     );
 
-  it('makes one item per separate stretch, each with its own words', () => {
-    const part = (posList: string, locationDescription: string, direction: string) => ({
-      gmlLineString: { posList },
-      supplementaryPositionalDescription: { locationDescription, roadName: 'A1' },
-      directionOnLinearSection: direction,
-    });
+  const part = (posList: string, locationDescription: string, direction = 'northBound') => ({
+    gmlLineString: { posList },
+    supplementaryPositionalDescription: { locationDescription, roadName: 'A1' },
+    directionOnLinearSection: direction,
+  });
+
+  it('keeps one closure cut into many pieces as one item, joining only what touches', () => {
+    // As NH sends them (seen live 2026-12-22): out of order, each piece with its own words.
     const items = read({
       locationContainedInGroup: [
-        part('52.1 -0.5 52.2 -0.5', 'A1 northbound at Testtown', 'northBound'),
-        part('52.8 -0.5 52.7 -0.5', 'A1 southbound at Testford', 'southBound'),
+        part('52.2 -0.5 52.3 -0.5', 'A1 northbound within J2'),
+        part('52.31 -0.501 52.312 -0.503', 'A1 J2 northbound exit'),
+        part('52.0 -0.5 52.2 -0.5', 'A1 northbound between J1 and J2'),
+        part('52.7 -0.5 52.75 -0.5', 'A1 northbound at Testford'),
       ],
     });
-    expect(items.map((i) => [i.id, i.where, i.direction, i.points.length])).toEqual([
-      ['nh:R1#1', 'A1 northbound at Testtown', 'northbound', 2],
-      ['nh:R1#2', 'A1 southbound at Testford', 'southbound', 2],
+    expect(items.map((i) => [i.id, i.where, i.direction])).toEqual([
+      ['nh:R1', 'A1 northbound between J1 and J2', 'northbound'],
+    ]);
+    expect(items[0]?.lines?.map((l) => [l[0]?.lat, l[l.length - 1]?.lat])).toEqual([
+      [52.0, 52.3],
+      [52.7, 52.75],
+      [52.31, 52.312],
+    ]);
+    expect(items[0]?.points).toBe(items[0]?.lines?.[0]);
+    // The road between the pieces isn't closed.
+    expect(near(items, { lat: 52.5, lon: -0.5 }, 5)).toHaveLength(0);
+    expect(near(items, { lat: 52.72, lon: -0.5 }, 1)).toHaveLength(1);
+    const trip = (from: number, to: number) => [
+      { lat: from, lon: -0.5 },
+      { lat: to, lon: -0.5 },
+    ];
+    expect(alongRoute(items[0] as TrafficItem, trip(52.4, 52.6))).toBe(false);
+    expect(alongRoute(items[0] as TrafficItem, trip(52.65, 52.8))).toBe(true);
+  });
+
+  it('makes an item for each carriageway', () => {
+    const items = read({
+      locationContainedInGroup: [
+        part('52.1 -0.5 52.2 -0.5', 'A1 northbound at Testtown'),
+        part('52.2 -0.501 52.1 -0.501', 'A1 southbound at Testtown', 'southBound'),
+      ],
+    });
+    expect(items.map((i) => [i.id, i.where, i.direction, i.lines])).toEqual([
+      ['nh:R1#1', 'A1 northbound at Testtown', 'northbound', undefined],
+      ['nh:R1#2', 'A1 southbound at Testtown', 'southbound', undefined],
     ]);
   });
 
-  it('gives shared words to every stretch, and reads a list of lines under one key', () => {
+  it('gives words for the whole location to its lines, and reads a list under one key', () => {
     const shared = {
       locationDescription: 'A1 northbound',
       roadName: 'A1',
@@ -272,18 +307,22 @@ describe('situationItems with several lines', () => {
       { ...shared, gmlLineString: lines.map((posList) => ({ posList })) },
     ]) {
       const items = read(location);
-      expect(items.map((i) => [i.id, i.road, i.where, i.direction])).toEqual([
-        ['nh:R1#1', 'A1', 'A1 northbound', 'northbound'],
-        ['nh:R1#2', 'A1', 'A1 northbound', 'northbound'],
+      expect(items.map((i) => [i.id, i.road, i.where, i.direction, i.lines?.length])).toEqual([
+        ['nh:R1', 'A1', 'A1 northbound', 'northbound', 2],
       ]);
     }
   });
 
-  it('joins lines that carry on from each other', () => {
-    const items = read({
-      roadName: 'A1',
-      gmlLineString: [{ posList: '52.1 -0.5 52.2 -0.5' }, { posList: '52.2 -0.5 52.3 -0.5' }],
-    });
-    expect(items.map((i) => [i.id, i.points.length])).toEqual([['nh:R1', 4]]);
+  it('counts copies of a many-piece closure once', () => {
+    const [item] = read({
+      locationContainedInGroup: [
+        part('52.1 -0.5 52.2 -0.5', 'A1 northbound at Testtown'),
+        part('52.7 -0.5 52.8 -0.5', 'A1 northbound at Testford'),
+      ],
+    }) as [TrafficItem];
+    const { lines, ...firstOnly } = item;
+    expect(dedupeItems([item, { ...item, id: 'nh:R2' }])).toHaveLength(1);
+    expect(lines).toHaveLength(2);
+    expect(dedupeItems([{ ...firstOnly, id: 'nh:R2' }, item]).map((i) => i.id)).toEqual(['nh:R1']);
   });
 });
