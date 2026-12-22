@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NhClient } from '../../src/nh/client.js';
-import { feedStatusView, NhStore } from '../../src/nh/store.js';
+import { FEEDS, feedStatusView, NhStore } from '../../src/nh/store.js';
 import { createLogger } from '../../src/util/logger.js';
 import { nhSigns, nhUnplannedClosures, NOW } from '../fixtures.js';
 
@@ -109,7 +109,58 @@ describe('NhStore', () => {
     store.stop();
     expect(calls).toEqual(['/roads/v2.0/closures']);
     expect(store.status().closures_unplanned?.lastError).toBe('rate_limited');
+    // Never tried, but not "still loading" either: it's held back for the same reason.
     expect(store.status().signs?.lastAttempt).toBeUndefined();
+    expect(store.status().signs?.lastError).toBe('rate_limited');
+  });
+
+  /** A started store whose key is refused for paths starting with `refused`. */
+  async function startRefused(refused: string) {
+    const s = setup();
+    const calls: string[] = [];
+    const logger = createLogger({ level: 'silent' });
+    const client = new NhClient({
+      subscriptionKey: 'k'.repeat(20),
+      logger,
+      fetch: (input) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+        calls.push(pathname);
+        const status = pathname.startsWith(refused) ? 401 : 200;
+        return Promise.resolve(new Response('{}', { status }));
+      },
+      now: () => s.clock.now,
+      sleep: () => Promise.resolve(),
+    });
+    const store = new NhStore({ client, logger, now: () => s.clock.now });
+    store.start();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    store.stop();
+    return { store, calls };
+  }
+
+  it('records a refused key on every feed, with one call per endpoint', async () => {
+    const { store, calls } = await startRefused('/');
+    expect(calls).toEqual([
+      '/roads/v2.0/closures',
+      '/sma/v1.0/speedManagedAreas',
+      '/dvms/v1.0/vms',
+    ]);
+    for (const feed of FEEDS) {
+      expect(store.status()[feed]).toMatchObject({ loaded: false, lastError: 'auth' });
+    }
+  });
+
+  it('keeps the other products going when the key is refused for one', async () => {
+    const { store, calls } = await startRefused('/sma');
+    expect(calls).toHaveLength(4);
+    const status = store.status();
+    for (const feed of ['closures_unplanned', 'signs', 'closures_planned'] as const) {
+      expect(status[feed]?.loaded).toBe(true);
+      expect(status[feed]?.lastError).toBeUndefined();
+    }
+    for (const feed of ['speed_unplanned', 'speed_planned'] as const) {
+      expect(status[feed]).toMatchObject({ loaded: false, lastError: 'auth' });
+    }
   });
 
   it('flags a feed cut off at the page limit', async () => {

@@ -88,6 +88,21 @@ describe('NhClient', () => {
     expect(error.retryAfterMs).toBe(30_000);
   });
 
+  it('says so when it will not follow the next-page link', async () => {
+    const path = 'roads/v2.0/closures';
+    const here = `https://api.data.nationalhighways.co.uk/${path}`;
+    for (const next of ['https://evil.example.com/steal', `${here}?x=1`.replace('s:', ':'), here]) {
+      const f = fake([{ body: { page: 1 }, next }]);
+      const { c, lines } = client(f);
+      expect(await c.fetchAll(path, {})).toEqual({ pages: [{ page: 1 }], truncated: true });
+      expect(f.seen).toHaveLength(1);
+      expect(lines.join('\n')).toContain('nh next page link refused');
+      expect(lines.join('\n')).not.toContain('evil.example.com');
+    }
+    const blank = client(fake([{ body: {}, next: ' ' }]));
+    expect((await blank.c.fetchAll(path, {})).truncated).toBe(false);
+  });
+
   it('says so when paging stops at the page limit', async () => {
     // A feed that never runs out: every page points at another.
     let n = 0;
