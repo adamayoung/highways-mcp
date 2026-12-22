@@ -8,6 +8,7 @@ import {
   londonClock,
   londonParts,
 } from '../geo/time.js';
+import { keepLowerSpeedLimits } from '../traffic/dedupe.js';
 import { byImpact } from '../traffic/impact.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
@@ -15,11 +16,14 @@ import type { ToolContext } from '../mcp/context.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
 import {
   attributions,
+  closuresChecked,
   directionInput,
   describeItem,
   distanceTo,
   happensDuring,
   itemView,
+  LIVE_WINDOW_MS,
+  missingNote,
   near,
   nhItems,
   placeFields,
@@ -151,7 +155,11 @@ export const closureTools: ToolModule = {
             args.road === undefined || placeGiven ? await resolvePlace(context, args) : undefined;
           const { start, end } = windowFor(args.when, now);
 
-          let items = nh.items.filter((i) => happensDuring(i, start, end, now));
+          // NH says drivers get the lower of two limits on one stretch, so list only that.
+          let items = keepLowerSpeedLimits(
+            nh.items.filter((i) => happensDuring(i, start, end, now)),
+            { start, end, liveUntil: now + LIVE_WINDOW_MS },
+          );
           if (args.road !== undefined)
             items = items.filter((i) => roadMatches(i.road, args.road as string));
           if (args.direction !== undefined) {
@@ -171,13 +179,24 @@ export const closureTools: ToolModule = {
           );
           const short = items.filter((i) => !longRunning(i));
           const sentences: string[] = [];
-          if (items.length === 0) sentences.push('No closures found.');
+          const checked = closuresChecked(nh);
+          // Closures happening now only count for a window that starts soon.
+          const unchecked = [
+            ...(checked.planned ? [] : ['planned closures']),
+            ...(checked.live || start - now > LIVE_WINDOW_MS ? [] : ['closures happening now']),
+          ].join(' and ');
+          if (items.length === 0 && unchecked === '') sentences.push('No closures found.');
           for (const i of short.slice(0, 3)) sentences.push(`${describeItem(i)}${timesText(i)}.`);
           if (short.length > 3) sentences.push(`${short.length - 3} more after those.`);
           const longCount = items.length - short.length;
           if (longCount > 0) {
             sentences.push(
               `Plus ${longCount} long-running scheme${longCount === 1 ? '' : 's'} (over two weeks), listed last.`,
+            );
+          }
+          if (unchecked !== '') {
+            sentences.push(
+              `National Highways' ${unchecked} could not be checked yet, so this is not an all-clear.`,
             );
           }
           const summary = sentences.join(' ');
@@ -196,9 +215,7 @@ export const closureTools: ToolModule = {
               ...(items.length > MAX_ITEMS ? { more: items.length - MAX_ITEMS } : {}),
               ...(nh.asOf === undefined ? {} : { dataAsOf: londonIso(nh.asOf) }),
               ...(nh.stale ? { dataStale: true } : {}),
-              ...(nh.missing.length === 0
-                ? {}
-                : { notes: ['Some National Highways feeds are still loading.'] }),
+              ...(nh.missing.length === 0 ? {} : { notes: [missingNote(context, nh.missing)] }),
               attribution: await attributions(context, { tomtom: false, nh: true }),
             },
             { when: args.when, items: items.length, road: args.road !== undefined },

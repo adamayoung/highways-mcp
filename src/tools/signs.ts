@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { boxAround, boxesOverlap, distanceMiles, inBox } from '../geo/geo.js';
 import { londonIso } from '../geo/time.js';
-import { NhDataError } from '../nh/store.js';
+import { NhDataError, staleAfterMs } from '../nh/store.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import {
@@ -97,6 +97,8 @@ export const signTools: ToolModule = {
               (b.sign.setAt ?? 0) - (a.sign.setAt ?? 0) || a.sign.id.localeCompare(b.sign.id),
           );
 
+          const stale = context.now() - snapshot.asOf > staleAfterMs('signs');
+
           return jsonResult(
             {
               ...(place === undefined
@@ -119,6 +121,12 @@ export const signTools: ToolModule = {
                 ? `${NOTE} This server only holds signs for one area, so signs outside it are missing.`
                 : NOTE,
               dataAsOf: londonIso(snapshot.asOf),
+              ...(stale
+                ? {
+                    dataStale: true,
+                    warning: `The signs feed has not updated for ${minutesAgo(context, snapshot.asOf)} minutes, so the signs may say something else now.`,
+                  }
+                : {}),
               attribution: await attributions(context, { tomtom: false, nh: true }),
             },
             { signs: signs.length, road: args.road !== undefined },

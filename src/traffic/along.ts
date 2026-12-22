@@ -19,29 +19,28 @@ const SAME_HEADING_DEGREES = 50;
 const STEP_MILES = 0.25;
 /** The most slack a coarse line gets for cutting corners. */
 const MAX_SLACK_MILES = 0.5;
+/** Distances closer than this are a tie (rounding at a shared corner). */
+const SAME_PLACE_MILES = 1e-6;
 
-/** The index of the route point nearest `p`. */
-function nearestIndex(route: readonly Point[], p: Point): number {
-  let best = 0;
+/**
+ * The route's heading (degrees) at the place on it nearest `p`: that of the one piece `p` is
+ * beside, never a blend of the pieces either side of a bend. On a tie (a corner) the piece
+ * before the bend wins.
+ */
+export function routeHeadingAt(route: readonly Point[], p: Point): number | undefined {
+  let best: number | undefined;
   let bestD = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < route.length; i++) {
-    const q = route[i] as Point;
-    const d = (q.lat - p.lat) ** 2 + ((q.lon - p.lon) * Math.cos((p.lat * Math.PI) / 180)) ** 2;
-    if (d < bestD) {
+  for (let i = 0; i + 1 < route.length; i++) {
+    const a = route[i] as Point;
+    const b = route[i + 1] as Point;
+    if (a.lat === b.lat && a.lon === b.lon) continue;
+    const d = distanceToLineMiles(p, [a, b]);
+    if (d < bestD - SAME_PLACE_MILES) {
       bestD = d;
       best = i;
     }
   }
-  return best;
-}
-
-/** The route's heading (degrees) at the point nearest `p`. */
-export function routeHeadingAt(route: readonly Point[], p: Point): number | undefined {
-  if (route.length < 2) return undefined;
-  const i = nearestIndex(route, p);
-  const a = route[Math.max(0, i - 1)] as Point;
-  const b = route[Math.min(route.length - 1, i + 1)] as Point;
-  return bearing(a, b);
+  return best === undefined ? undefined : bearing(route[best] as Point, route[best + 1] as Point);
 }
 
 export function compass(deg: number): Direction {
@@ -58,16 +57,44 @@ const OPPOSITE: Partial<Record<Direction, Direction>> = {
   westbound: 'eastbound',
 };
 
+/**
+ * The ring motorways National Highways names clockwise and anticlockwise, by rough centre.
+ * `reach` takes in the whole ring, so a place further out isn't on it.
+ */
+const RINGS: readonly { centre: Point; reach: number }[] = [
+  { centre: { lat: 51.487, lon: -0.13 }, reach: 30 }, // M25 and the A282 at Dartford
+  { centre: { lat: 53.474, lon: -2.25 }, reach: 12 }, // M60
+];
+
+/**
+ * How a heading at a place fits a named carriageway direction: the same way, the opposite way,
+ * or undefined when the name doesn't settle it (a "northbound" road running east just there).
+ */
+function fit(
+  direction: Direction | undefined,
+  heading: number,
+  at: Point,
+): 'same' | 'opposite' | undefined {
+  if (direction === 'clockwise' || direction === 'anticlockwise') {
+    // Clockwise is every compass heading in turn, so compare with the way round the centre.
+    const ring = RINGS.find((r) => distanceMiles(r.centre, at) <= r.reach);
+    if (ring === undefined) return undefined;
+    const clockwise = headingGap(heading, bearing(ring.centre, at) + 90) < 90;
+    return clockwise === (direction === 'clockwise') ? 'same' : 'opposite';
+  }
+  const way = compass(heading);
+  if (way === direction) return 'same';
+  return direction !== undefined && OPPOSITE[direction] === way ? 'opposite' : undefined;
+}
+
 /** Is a named carriageway direction the opposite of the way the route goes here? */
 export function oppositeDirection(
   direction: Direction | undefined,
   route: readonly Point[],
   at: Point,
 ): boolean {
-  const opposite = direction === undefined ? undefined : OPPOSITE[direction];
-  if (opposite === undefined) return false;
   const heading = routeHeadingAt(route, at);
-  return heading !== undefined && compass(heading) === opposite;
+  return heading !== undefined && fit(direction, heading, at) === 'opposite';
 }
 
 /**
@@ -80,7 +107,8 @@ export function oppositeDirection(
  *   route, or a parallel road further than ~160 m away, doesn't count.
  * - TomTom lines run in the direction of traffic, so heading the opposite way means the other
  *   carriageway. NH geometry order isn't reliable, so NH lines may run either way and their
- *   named direction (northbound...) is checked against the route instead.
+ *   named direction (northbound, clockwise...) is checked against the route instead, over the
+ *   stretch they share: elsewhere the route may have turned off and say nothing about it.
  */
 export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean {
   const pts = item.points;
@@ -94,12 +122,23 @@ export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean 
   const fromNh = item.sources.includes(NH_SOURCE);
   const eitherWay = fromNh || item.direction === 'both';
   const mid = pts[Math.floor(pts.length / 2)] as Point;
-  if (fromNh && oppositeDirection(item.direction, route, mid)) return false;
-
-  if (pts.length === 1) return distanceToLineMiles(mid, route) <= ON_ROUTE_MILES;
+  const atPoint = () =>
+    distanceToLineMiles(mid, route) <= ON_ROUTE_MILES &&
+    !(fromNh && oppositeDirection(item.direction, route, mid));
+  if (pts.length === 1) return atPoint();
 
   let total = 0;
   let along = 0;
+  // Miles of the shared stretch where the route goes the item's named way, and against it.
+  let same = 0;
+  let opposite = 0;
+  const count = (miles: number, heading: number | undefined, at: Point) => {
+    along += miles;
+    if (heading === undefined) return;
+    const how = fit(item.direction, heading, at);
+    if (how === 'same') same += miles;
+    if (how === 'opposite') opposite += miles;
+  };
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i] as Point;
     const b = pts[i + 1] as Point;
@@ -107,7 +146,9 @@ export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean 
     if (length === 0) continue;
     total += length;
     if (length < 0.01) {
-      if (distanceToLineMiles(a, route) <= ON_ROUTE_MILES) along += length;
+      if (distanceToLineMiles(a, route) <= ON_ROUTE_MILES) {
+        count(length, routeHeadingAt(route, a), a);
+      }
       continue;
     }
     // Coarse NH geometry can cut corners: allow more slack on long straight pieces.
@@ -124,10 +165,11 @@ export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean 
       if (heading === undefined) continue;
       const gap = headingGap(way, heading);
       if (gap <= SAME_HEADING_DEGREES || (eitherWay && gap >= 180 - SAME_HEADING_DEGREES)) {
-        along += stepLength;
+        count(stepLength, heading, centre);
       }
     }
   }
-  if (total === 0) return distanceToLineMiles(mid, route) <= ON_ROUTE_MILES;
+  if (total === 0) return atPoint();
+  if (fromNh && opposite > same) return false;
   return along >= 0.5 * total || along >= 0.5;
 }

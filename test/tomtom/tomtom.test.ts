@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { TomTomBudget } from '../../src/tomtom/budget.js';
 import { MaxAgeCache, maxAgeMs } from '../../src/tomtom/cache.js';
 import { incidentItems, routeResult, whereText } from '../../src/tomtom/parse.js';
+import { TomTomService } from '../../src/tomtom/source.js';
+import { createLogger } from '../../src/util/logger.js';
 import { tomtomIncidents, tomtomRoute } from '../fixtures.js';
 
 describe('TomTom parsing', () => {
@@ -18,6 +20,26 @@ describe('TomTom parsing', () => {
       where: 'A47 eastbound between A1 and A1260',
     });
     expect(incidentItems({ nope: 1 })).toEqual([]);
+  });
+
+  it('takes the road from the from/to names only when they are that road', () => {
+    const road = (from?: string, to?: string, roadNumbers: string[] = []) =>
+      incidentItems({
+        incidents: [
+          {
+            geometry: { type: 'Point', coordinates: [-0.7, 52.6] },
+            properties: { id: 'x', iconCategory: 8, from, to, roadNumbers },
+          },
+        ],
+      })[0]?.road;
+    // A side street that starts or ends at the A47 is not the A47.
+    expect(road('A47', 'Glebe Road')).toBeUndefined();
+    expect(road('Glebe Road', 'A47')).toBeUndefined();
+    expect(road('A47', 'A1')).toBeUndefined();
+    expect(road('A47 Testford', 'A47 Testham')).toBe('A47');
+    expect(road('A1(M) Testford', 'A1 Testham')).toBe('A1(M)');
+    expect(road('A47')).toBe('A47');
+    expect(road('A1', 'A1260', ['A47'])).toBe('A47');
   });
 
   it('reads the route summary, points and traffic sections', () => {
@@ -91,5 +113,51 @@ describe('whereText', () => {
     expect(whereText(undefined, 'eastbound', 'Testford', 'Glebe Road')).toBe(
       'local road eastbound between Testford and Glebe Road',
     );
+  });
+});
+
+describe('TomTom attribution', () => {
+  it('reports when TomTom really sent its notice, not when a fetch failed', async () => {
+    const clock = { now: Date.parse('2026-12-10T08:00:00Z') };
+    const good = { copyrightsCaption: '© Test TomTom. All rights reserved.' };
+    let answer: { body: unknown; status: number } = { body: {}, status: 500 };
+    let calls = 0;
+    const tomtom = new TomTomService({
+      apiKey: 'test-tomtom-key-123',
+      fetch: () => {
+        calls++;
+        return Promise.resolve(
+          new Response(JSON.stringify(answer.body), { status: answer.status }),
+        );
+      },
+      logger: createLogger({ level: 'error', sink: () => undefined }),
+      now: () => clock.now,
+      dailyIncidents: 60,
+      dailyRouting: 500,
+    });
+    const hour = 3_600_000;
+
+    expect(await tomtom.attribution()).toContain('TomTom');
+    expect(tomtom.status().attributionFetchedAt).toBeUndefined();
+    await tomtom.attribution();
+    expect(calls).toBe(1);
+
+    // An answer with no notice in it is a failure too.
+    clock.now += hour;
+    answer = { body: {}, status: 200 };
+    await tomtom.attribution();
+    expect(tomtom.status().attributionFetchedAt).toBeUndefined();
+
+    clock.now += hour;
+    answer = { body: good, status: 200 };
+    expect(await tomtom.attribution()).toBe(good.copyrightsCaption);
+    expect(tomtom.status().attributionFetchedAt).toBe('2026-12-10T10:00:00+00:00');
+
+    // A failed daily refresh keeps the notice and the time it came.
+    clock.now += 24 * hour;
+    answer = { body: {}, status: 500 };
+    expect(await tomtom.attribution()).toBe(good.copyrightsCaption);
+    expect(tomtom.status().attributionFetchedAt).toBe('2026-12-10T10:00:00+00:00');
+    expect(calls).toBe(4);
   });
 });
