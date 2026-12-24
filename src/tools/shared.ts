@@ -48,13 +48,11 @@ export const directionInput = z
 
 export const categoryInput = z.enum(KINDS);
 
-export const timeInput = z
-  .string()
-  .trim()
-  .max(40)
-  .describe(
-    'ISO 8601 date-time, e.g. 2026-12-11T09:30, or "09:30" for today. Without an offset it is UK time.',
-  );
+/** How to write a time, for the description of every time input. */
+export const TIME_FORMAT =
+  'ISO 8601 like 2026-12-11T09:30, or "09:30" for today; UK time unless it has an offset';
+
+export const timeInput = z.string().trim().max(40).describe(`A time: ${TIME_FORMAT}.`);
 
 export interface PlaceArgs {
   postcode?: string;
@@ -141,6 +139,13 @@ export function placeView(place: ResolvedPlace) {
   return place.source === 'home'
     ? { label: "home (the server's default location)" }
     : { label: place.label };
+}
+
+/** "44 min", "2 hr", "5 hr 43 min". */
+export function durationText(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} hr${rest === 0 ? '' : ` ${rest} min`}`;
 }
 
 /** A caller's time, or a clear error. */
@@ -317,7 +322,10 @@ function shortText(text: string | undefined, max = 60): string | undefined {
   const first = text?.split(/[;.]\s/)[0]?.trim();
   if (first === undefined || first === '') return undefined;
   const clipped = first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
-  return clipped.charAt(0).toLowerCase() + clipped.slice(1);
+  // "Stationary traffic" reads better lower-case mid-sentence; "M5 northbound" and "A47" don't.
+  return /^\p{Lu}\p{Ll}/u.test(clipped)
+    ? clipped.charAt(0).toLowerCase() + clipped.slice(1)
+    : clipped;
 }
 
 /** "A1 northbound at Testford": where an item is, in words a person can place. */

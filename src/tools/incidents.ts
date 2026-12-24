@@ -7,7 +7,7 @@ import { byImpact } from '../traffic/impact.js';
 import { mergeItems } from '../traffic/merge.js';
 import { roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
-import { jsonResult, NoSourceError, READ_ONLY, runTool } from './result.js';
+import { jsonResult, NoSourceError, READ_ONLY, runTool, ToolInputError } from './result.js';
 import {
   attributions,
   categoryInput,
@@ -65,6 +65,18 @@ export const incidentTools: ToolModule = {
       },
       (args) =>
         runTool(context, 'get_incidents', async () => {
+          const placeGiven =
+            args.postcode !== undefined || args.lat !== undefined || args.lon !== undefined;
+          if (
+            args.road !== undefined &&
+            !placeGiven &&
+            context.defaults.homeLocation === undefined
+          ) {
+            throw new ToolInputError(
+              'invalid',
+              `get_incidents looks around a place, so a road alone is not enough. Pass a town or postcode on the ${args.road} near where the user means (or their own location) with the road. For a whole motorway or major A road, get_planned_closures and get_signs take a road alone.`,
+            );
+          }
           const place = await resolvePlace(context, args);
           const now = context.now();
           const notes: string[] = [];

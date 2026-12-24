@@ -9,7 +9,7 @@ import {
   londonParts,
 } from '../geo/time.js';
 import { joinSameRecord, keepLowerSpeedLimits } from '../traffic/dedupe.js';
-import { byImpact } from '../traffic/impact.js';
+import { byImpact, impactScore } from '../traffic/impact.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
 import type { ToolContext } from '../mcp/context.js';
@@ -175,8 +175,9 @@ export const closureTools: ToolModule = {
             (a, b) =>
               Number(longRunning(a)) - Number(longRunning(b)) ||
               dayOf(a).localeCompare(dayOf(b)) ||
-              byImpact(a, b) ||
+              impactScore(b) - impactScore(a) ||
               (a.starts ?? 0) - (b.starts ?? 0) ||
+              byImpact(a, b) ||
               (place === undefined ? 0 : distanceTo(a, place) - distanceTo(b, place)),
           );
           const short = items.filter((i) => !longRunning(i));
@@ -192,8 +193,11 @@ export const closureTools: ToolModule = {
           if (short.length > 3) sentences.push(`${short.length - 3} more after those.`);
           const longCount = items.length - short.length;
           if (longCount > 0) {
+            const schemes = `${longCount} long-running scheme${longCount === 1 ? '' : 's'} (over two weeks)`;
             sentences.push(
-              `Plus ${longCount} long-running scheme${longCount === 1 ? '' : 's'} (over two weeks), listed last.`,
+              short.length > 0
+                ? `Plus ${schemes}, listed last.`
+                : `Nothing short-term in that time, only ${schemes}.`,
             );
           }
           if (unchecked !== '') {

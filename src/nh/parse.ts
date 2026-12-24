@@ -165,6 +165,13 @@ const SEVERITY_BY_KIND: Partial<Record<Kind, Severity>> = {
   speed_limit: 'minor',
 };
 
+/**
+ * NH names one carriageway even for works it describes as on both ("A30 both directions Five
+ * Lanes to Kennards House lane closures"). Its own words win, or a drive the other way is told
+ * nothing.
+ */
+const BOTH_WAYS = /\bboth (?:directions|ways|carriageways)\b/i;
+
 /** "carriagewayClosures" -> "carriageway closures". */
 function words(camel: string | undefined): string | undefined {
   return camel?.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
@@ -251,8 +258,14 @@ function recordItems(raw: Json, situation: Record<string, Json>, planned: boolea
 
   return stretches.map((stretch, index) => {
     const road = stretch.road ?? normaliseRoad(comments[0]);
-    const { direction, descriptions, lines } = stretch;
-    const fallbackWhere = [road, direction].filter((x) => x !== undefined).join(' ');
+    const { descriptions, lines } = stretch;
+    const direction =
+      stretches.length === 1 && comments.some((c) => BOTH_WAYS.test(c))
+        ? 'both'
+        : stretch.direction;
+    const fallbackWhere = [road, direction === 'both' ? 'both directions' : direction]
+      .filter((x) => x !== undefined)
+      .join(' ');
     const where = descriptions[0] ?? (fallbackWhere === '' ? undefined : fallbackWhere);
     const description =
       comments.find((c) => c !== where) ??
