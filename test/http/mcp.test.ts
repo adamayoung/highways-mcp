@@ -234,6 +234,22 @@ describe('/mcp errors', () => {
     expect((await send('application/json', `"${'x'.repeat(1_100_000)}"`)).status).toBe(413);
   });
 
+  it('answers a Host header that is not one, without logging the query string', async () => {
+    const s = setup();
+    for (const host of ['a b', 'u:p@x']) {
+      const res = await request(s.app)
+        .post(`/mcp?q=${encodeURIComponent('SECRETPLACE')}`)
+        .set({
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${s.token}`,
+          Host: host,
+        })
+        .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      expect(res.status, host).toBe(400);
+    }
+    expect(s.lines.join('\n')).not.toContain('SECRETPLACE');
+  });
+
   it('audits a tool that throws', async () => {
     const broken: ToolModule = {
       name: 'broken',

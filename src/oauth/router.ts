@@ -79,6 +79,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   );
   router.use('/authorize', withIssuer(issuer.href));
   router.use('/token', basicClientAuth);
+  // The SDK's own parsers refuse compressed bodies. Parse first, so they find the work done.
+  router.use('/register', express.json());
+  router.use('/authorize', express.urlencoded({ extended: false }));
   const loginDeps: LoginDeps = { provider, passphrase, limiter, logger, issuer };
   // Room for the longest sealed request plus a passphrase.
   const form = express.urlencoded({ extended: false, limit: '32kb' });

@@ -6,6 +6,7 @@ import {
 import { type AuthInfo, createMcpHandler, isLegacyRequest } from '@modelcontextprotocol/server';
 import type { Request, Response } from 'express';
 import type { ToolCallLimiter } from '../auth/callLimiter.js';
+import { sendJsonRpcError } from '../auth/middleware.js';
 import type { ToolContext } from '../mcp/context.js';
 import { logSdkError, sdkLogger } from '../mcp/sdkLog.js';
 import { createMcpServer } from '../mcp/server.js';
@@ -60,10 +61,20 @@ export function serveMcp(options: ServeMcpOptions) {
 
   return async (req: Request, res: Response, context: ToolContext): Promise<void> => {
     // No parsed body means it wasn't JSON: the transport has the right answer (400 or 415).
-    if (
-      req.body === undefined ||
-      (await isLegacyRequest(await toWebRequest(req, req.body), req.body))
-    ) {
+    if (req.body === undefined) {
+      await legacy(req, res, context);
+      return;
+    }
+    let probe: globalThis.Request;
+    try {
+      probe = await toWebRequest(req, req.body);
+    } catch (error) {
+      // A Host header that doesn't make a URL.
+      logSdkError(context.logger, error);
+      sendJsonRpcError(res, 400, -32600, 'Invalid request');
+      return;
+    }
+    if (await isLegacyRequest(probe, req.body)) {
       await legacy(req, res, context);
       return;
     }
