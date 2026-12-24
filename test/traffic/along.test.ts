@@ -321,3 +321,29 @@ describe('alongRoute on a road running diagonally', () => {
     expect(alongRoute(works, [...north].reverse())).toBe(true);
   });
 });
+
+describe('alongRoute where a carriageway runs nearly square to its name', () => {
+  // A "northbound" carriageway running east-north-east (bearing about 65 degrees), like the M5
+  // into Exeter. A drive the other way heads 245: neither north nor south by name alone.
+  const up: Point[] = Array.from({ length: 21 }, (_, i) => ({
+    lat: 50.67 + i * 0.002,
+    lon: -3.54 + i * 0.0068,
+  }));
+  const down = [...up].reverse();
+  const closure = (points: Point[]) =>
+    item({
+      id: 'nh:bend',
+      sources: ['National Highways'],
+      kind: 'closure',
+      direction: 'northbound',
+      points,
+    });
+
+  it("uses the line's own axis to tell the carriageways apart, drawn in either order", () => {
+    const drawn = [up[6] as Point, up[10] as Point, up[14] as Point];
+    for (const points of [drawn, [...drawn].reverse()]) {
+      expect(alongRoute(closure(points), down)).toBe(false);
+      expect(alongRoute(closure(points), up)).toBe(true);
+    }
+  });
+});

@@ -91,6 +91,32 @@ function fit(
   return gap >= 180 - NAMED_WAY_DEGREES ? 'opposite' : undefined;
 }
 
+/** A road within this of square to its named direction runs across its name: no help. */
+const ACROSS_NAME_DEGREES = 15;
+
+/**
+ * The same question for a piece of the item's own line, which says more than the name alone. A
+ * "northbound" carriageway can run west-south-west for a few miles (the M5 into Exeter), where
+ * the name and a route heading the other way are nearly square to each other. But the line gives
+ * the road's axis, and the name picks which way along it the traffic goes: the end nearer north.
+ * `way` is the piece's bearing; NH draws lines in either order.
+ */
+function fitLine(
+  direction: Direction | undefined,
+  way: number,
+  heading: number,
+  at: Point,
+): 'same' | 'opposite' | undefined {
+  const named = direction === undefined ? undefined : NOMINAL[direction];
+  if (named === undefined) return fit(direction, heading, at);
+  const off = headingGap(way, named);
+  if (Math.abs(off - 90) < ACROSS_NAME_DEGREES) return fit(direction, heading, at);
+  const travel = off < 90 ? way : way + 180;
+  const gap = headingGap(heading, travel);
+  if (gap <= SAME_HEADING_DEGREES) return 'same';
+  return gap >= 180 - SAME_HEADING_DEGREES ? 'opposite' : undefined;
+}
+
 /** Is a named carriageway direction the opposite of the way the route goes here? */
 export function oppositeDirection(
   direction: Direction | undefined,
@@ -145,10 +171,13 @@ function lineAlongRoute(
   // Miles of the shared stretch where the route goes the item's named way, and against it.
   let same = 0;
   let opposite = 0;
-  const count = (miles: number, heading: number | undefined, at: Point) => {
+  const count = (miles: number, heading: number | undefined, at: Point, way?: number) => {
     along += miles;
     if (heading === undefined) return;
-    const how = fit(item.direction, heading, at);
+    const how =
+      way === undefined
+        ? fit(item.direction, heading, at)
+        : fitLine(item.direction, way, heading, at);
     if (how === 'same') same += miles;
     if (how === 'opposite') opposite += miles;
   };
@@ -178,7 +207,7 @@ function lineAlongRoute(
       if (heading === undefined) continue;
       const gap = headingGap(way, heading);
       if (gap <= SAME_HEADING_DEGREES || (eitherWay && gap >= 180 - SAME_HEADING_DEGREES)) {
-        count(stepLength, heading, centre);
+        count(stepLength, heading, centre, way);
       }
     }
   }
