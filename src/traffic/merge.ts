@@ -1,5 +1,5 @@
 import { bearing, headingGap } from '../geo/geo.js';
-import { keepLowerSpeedLimits } from './dedupe.js';
+import { joinSameRecord, keepLowerSpeedLimits } from './dedupe.js';
 import { milesBetween } from './geometry.js';
 import { baseRoad } from './roads.js';
 import {
@@ -89,7 +89,8 @@ function compatible(tomtom: TrafficItem, nh: TrafficItem): boolean {
  * closed, lanes and planned times; TomTom adds the live delay and its severity. A TomTom jam on
  * the same stretch as an NH closure stays separate, with `relatedTo` naming the closure. Items
  * on opposite carriageways are never merged or linked. Where NH has two speed limits on one
- * stretch at once (a planned and an unplanned one), only the lower is kept. Something TomTom
+ * stretch at once (a planned and an unplanned one), only the lower is kept, and
+ * works published with their limit under one id are one item. Something TomTom
  * reports now is never merged into or linked to NH works that start after `now`.
  *
  * Done per answer, in memory, and never stored (TomTom terms 11.6.1).
@@ -99,7 +100,10 @@ export function mergeItems(
   tomtom: readonly TrafficItem[],
   now: number,
 ): TrafficItem[] {
-  const merged = keepLowerSpeedLimits(nh).map((item) => ({ ...item, sources: [...item.sources] }));
+  const merged = joinSameRecord(keepLowerSpeedLimits(nh)).map((item) => ({
+    ...item,
+    sources: [...item.sources],
+  }));
   const out: TrafficItem[] = [];
   for (const t of tomtom) {
     const sameEvent = (n: TrafficItem) =>

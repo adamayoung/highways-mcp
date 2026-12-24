@@ -19,7 +19,8 @@ export const placeFields = {
     .max(60)
     .optional()
     .describe(
-      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("Peterborough"). Use this or ' +
+      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("Peterborough"), with its county ' +
+        'if the name is a common one ("Newport, Isle of Wight"). Use this or ' +
         "lat/lon. Leave both out only if the server has a home location; otherwise pass the user's location.",
     ),
   lat: z.number().min(49).max(61).optional().describe('Latitude, with lon.'),
@@ -347,7 +348,11 @@ export function describeItem(item: TrafficItem, all: readonly TrafficItem[] = []
     item.relatedTo === undefined ? undefined : all.find((i) => i.id === item.relatedTo);
   const cause =
     related === undefined ? '' : ` (linked to ${placeText(related)}: ${whatText(related, 40)})`;
-  return `${placeText(item)}: ${whatText(item)}${delay}${cause}`;
+  const what = whatText(item);
+  const mph = item.speedLimitMph;
+  const limit =
+    mph === undefined || new RegExp(`\\b${mph} ?mph`, 'i').test(what) ? '' : `, ${mph} mph limit`;
+  return `${placeText(item)}: ${what}${limit}${delay}${cause}`;
 }
 
 function whatText(item: TrafficItem, max = 60): string {

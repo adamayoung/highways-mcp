@@ -55,7 +55,7 @@ export interface TrafficItem {
   lastUpdated?: number;
   /** NH validity status: planned, active, suspended. */
   status?: string;
-  /** Temporary limit from a National Highways speed managed area. */
+  /** Temporary limit from a National Highways speed managed area, also on works that have one. */
   speedLimitMph?: number;
   /** "mandatory" or "advisory" for speed limits. */
   compliance?: string;

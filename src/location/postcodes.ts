@@ -12,6 +12,8 @@ const PLACE_NAME = /^[\p{L}][\p{L}\d .,'&()-]{1,78}$/u;
 const FULL_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/;
 /** Curly and other apostrophes: phones type "King’s Lynn", postcodes.io wants "King's Lynn". */
 const APOSTROPHES = /[\u2018\u2019\u02BC\u00B4`]/g;
+/** postcodes.io's most: the best-known place with a name need not be among the first few. */
+const PLACES_LIMIT = 100;
 /** Hints that fit every place we cover, so they say nothing about which one is meant. */
 const WHOLE_UK = /^(uk|gb|(the )?united kingdom|(great )?britain)$/;
 const OUTCODE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
@@ -50,6 +52,8 @@ const OutcodeResult = z.object({
 });
 const PlaceResult = z.object({
   name_1: z.string(),
+  name_2: z.string().nullish(),
+  local_type: z.string().nullish(),
   country: z.string().nullish(),
   county_unitary: z.string().nullish(),
   region: z.string().nullish(),
@@ -58,6 +62,7 @@ const PlaceResult = z.object({
   latitude: z.number().nullish(),
   longitude: z.number().nullish(),
 });
+type PlaceRecord = z.infer<typeof PlaceResult>;
 
 /**
  * postcodes.io (ONS and OS open data, no key): postcode, outcode or place name to coordinates.
@@ -100,20 +105,18 @@ export class Postcodes {
       const { name, hints } = splitPlaceName(text);
       const url = new URL('places', POSTCODES_URL);
       url.searchParams.set('q', name);
-      url.searchParams.set('limit', '10');
+      url.searchParams.set('limit', String(PLACES_LIMIT));
       const body = await this.#get(url);
       const raw = this.#read(z.array(z.unknown()), body) ?? [];
       // One by one, so a record we can't read doesn't lose the others.
       const results = raw.flatMap((p) => PlaceResult.safeParse(p).data ?? []);
       if (raw.length > 0 && results.length === 0) throw this.#unreadable();
-      const usable = results.filter((p) => p.latitude != null && p.longitude != null);
-      const r = bestMatch(usable, hints);
+      const r = choosePlace(results, name, hints);
       if (r?.latitude != null && r.longitude != null) {
-        const where = r.county_unitary ?? r.region;
         place = {
           lat: r.latitude,
           lon: r.longitude,
-          label: where == null ? r.name_1 : `${r.name_1}, ${where}`,
+          label: placeLabel(r),
           ...(r.outcode == null ? {} : { postcode: r.outcode }),
         };
       }
@@ -216,24 +219,99 @@ export function splitPlaceName(text: string): { name: string; hints: string[] } 
   };
 }
 
-/**
- * "Newport, Shropshire, UK": the result that fits the most hints, and the first of those when
- * several do. With no useful hint, the first result.
- */
-function bestMatch(
-  places: readonly z.infer<typeof PlaceResult>[],
-  hints: readonly string[],
-): z.infer<typeof PlaceResult> | undefined {
-  const useful = hints.filter((h) => !WHOLE_UK.test(h.toLowerCase().replaceAll('.', '')));
-  const score = (p: z.infer<typeof PlaceResult>) => useful.filter((h) => inArea(p, h)).length;
-  let best = places[0];
-  for (const p of places) if (best !== undefined && score(p) > score(best)) best = p;
-  return best;
+function placeLabel(p: PlaceRecord): string {
+  const where = p.county_unitary ?? p.region;
+  return where == null ? p.name_1 : `${p.name_1}, ${where}`;
 }
 
-function inArea(place: z.infer<typeof PlaceResult>, hint: string): boolean {
-  const wanted = hint.toLowerCase();
-  return [place.county_unitary, place.region, place.district_borough, place.country]
-    .filter((v): v is string => typeof v === 'string')
-    .some((v) => v.toLowerCase().includes(wanted) || wanted.includes(v.toLowerCase()));
+/** Lower case, no apostrophes, single spaces for other punctuation: "King's Lynn" = "Kings Lynn". */
+function words(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+const hasWords = (text: string, part: string) => ` ${text} `.includes(` ${part} `);
+
+/** Words in area names that don't identify the area on their own. */
+const COMMON_WORDS = new Set(
+  'north south east west northern southern eastern western city county of the and upon'.split(' '),
+);
+/** Areas too big to say which of several places is meant, when nothing else given fits. */
+const COUNTRIES = new Set(['england', 'wales', 'scotland', 'northern ireland']);
+
+/**
+ * How well a place fits an area: 2 for the area's own name, 1 for a shared word, 0 for neither.
+ * The shared word is for historic counties: York is its own authority, in the region "Yorkshire
+ * and the Humber", but people write "York, North Yorkshire".
+ */
+function areaFit(p: PlaceRecord, area: string): number {
+  const fields = [p.county_unitary, p.district_borough, p.region, p.country]
+    .filter((field) => field != null)
+    .map(words)
+    .filter((field) => field !== '');
+  if (fields.some((field) => hasWords(field, area) || hasWords(area, field))) return 2;
+  const telling = area.split(' ').filter((word) => !COMMON_WORDS.has(word));
+  return fields.some((field) => telling.some((word) => hasWords(field, word))) ? 1 : 0;
+}
+
+const SIZES = ['city', 'town', 'suburban area', 'village', 'hamlet'];
+
+/**
+ * The place meant by a name and any areas after it ("York", "York, North Yorkshire"), chosen as
+ * fuel-mcp does. postcodes.io doesn't put the best known first (a hamlet called York comes
+ * before the city), so prefer places with that name, or a city
+ * whose name starts with it, then the bigger settlement. If the areas given fit none of several
+ * places, ask rather than guess.
+ */
+function choosePlace(
+  results: readonly PlaceRecord[],
+  name: string,
+  hints: readonly string[],
+): PlaceRecord | undefined {
+  const wanted = words(name);
+  const size = (p: PlaceRecord) => {
+    const i = SIZES.indexOf(p.local_type?.toLowerCase() ?? '');
+    return i === -1 ? SIZES.length : i;
+  };
+  const isNamed = (p: PlaceRecord) =>
+    [p.name_1, p.name_2].some((n) => n != null && words(n) === wanted) ||
+    (size(p) === 0 && words(p.name_1).startsWith(`${wanted} `));
+  const located = results
+    .filter((p) => p.latitude != null && p.longitude != null)
+    .sort((a, b) => size(a) - size(b));
+  const named = located.filter(isNamed);
+  const others = located.filter((p) => !isNamed(p));
+
+  const areas = hints
+    .filter((h) => !WHOLE_UK.test(h.toLowerCase().replaceAll('.', '')))
+    .map(words)
+    .filter((area) => area !== '');
+  if (areas.length === 0) return named[0] ?? others[0];
+
+  const total = (p: PlaceRecord, of: readonly string[]) =>
+    of.reduce((sum, area) => sum + areaFit(p, area), 0);
+  const best = (group: readonly PlaceRecord[], of: readonly string[]) =>
+    [...group].sort((a, b) => total(b, of) - total(a, of))[0];
+  // Every area fits, or failing that, some area smaller than a country does.
+  const fitsAll = (p: PlaceRecord) => areas.every((area) => areaFit(p, area) > 0);
+  const local = areas.filter((area) => !COUNTRIES.has(area));
+  const fitsSome = (p: PlaceRecord) => total(p, local) > 0;
+  const fitting =
+    best(named.filter(fitsAll), areas) ??
+    best(others.filter(fitsAll), areas) ??
+    best(named.filter(fitsSome), local) ??
+    best(others.filter(fitsSome), local);
+  if (fitting !== undefined) return fitting;
+
+  // "Reading, Berkshire": the open data knows only today's authorities, but there is one Reading.
+  if (named.length === 1) return named[0];
+  const choices = [...new Set((named.length > 0 ? named : others).map(placeLabel))].slice(0, 5);
+  if (choices.length === 0) return undefined;
+  throw new LocationError(
+    'not_found',
+    `Could not tell which place that is. Send one of these, a postcode, or lat and lon: ${choices.join('; ')}.`,
+  );
 }
