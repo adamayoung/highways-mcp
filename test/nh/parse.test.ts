@@ -326,3 +326,30 @@ describe('situationItems with several lines', () => {
     expect(dedupeItems([{ ...firstOnly, id: 'nh:R2' }, item]).map((i) => i.id)).toEqual(['nh:R1']);
   });
 });
+
+describe('situationItems for works on both carriageways', () => {
+  const read = (comment: string) =>
+    situationItems(
+      {
+        situation: {
+          situationRecord: {
+            idG: 'R1',
+            generalPublicComment: [{ comment }],
+            locationReference: {
+              posList: '52.6 -0.5 52.6 -0.49',
+              roadName: 'A30',
+              directionOnLinearSection: 'eastBound',
+            },
+          },
+        },
+      },
+      { planned: true, now: NOW },
+    )[0]?.direction;
+
+  it("takes NH's word that works are in both directions, though it names one carriageway", () => {
+    // Wording as seen live on 2026-12-24.
+    expect(read('A30 both directions Five Lanes to Kennards House lane closures')).toBe('both');
+    expect(read('M5 Both Directions Jct 9 to Jct 20 mobile lane closures')).toBe('both');
+    expect(read('A30 eastbound Layby closure 115/3-115/5')).toBe('eastbound');
+  });
+});

@@ -44,19 +44,20 @@ export function routeHeadingAt(route: readonly Point[], p: Point): number | unde
   return best === undefined ? undefined : bearing(route[best] as Point, route[best + 1] as Point);
 }
 
-export function compass(deg: number): Direction {
-  if (deg >= 315 || deg < 45) return 'northbound';
-  if (deg < 135) return 'eastbound';
-  if (deg < 225) return 'southbound';
-  return 'westbound';
-}
-
-const OPPOSITE: Partial<Record<Direction, Direction>> = {
-  northbound: 'southbound',
-  southbound: 'northbound',
-  eastbound: 'westbound',
-  westbound: 'eastbound',
+/** The compass heading a named direction stands for. */
+const NOMINAL: Partial<Record<Direction, number>> = {
+  northbound: 0,
+  eastbound: 90,
+  southbound: 180,
+  westbound: 270,
 };
+/**
+ * A heading within this of the named direction is that carriageway; one within this of its
+ * reverse is the other. In between (a "northbound" road running due east) the name doesn't say.
+ * Wider than a compass quarter on purpose: the M5 "northbound" runs north-east for miles, and a
+ * route going south-west down it is on the other carriageway, not on a "westbound" road.
+ */
+const NAMED_WAY_DEGREES = 60;
 
 /**
  * The ring motorways National Highways names clockwise and anticlockwise, by rough centre.
@@ -83,9 +84,11 @@ function fit(
     const clockwise = headingGap(heading, bearing(ring.centre, at) + 90) < 90;
     return clockwise === (direction === 'clockwise') ? 'same' : 'opposite';
   }
-  const way = compass(heading);
-  if (way === direction) return 'same';
-  return direction !== undefined && OPPOSITE[direction] === way ? 'opposite' : undefined;
+  const named = direction === undefined ? undefined : NOMINAL[direction];
+  if (named === undefined) return undefined;
+  const gap = headingGap(heading, named);
+  if (gap <= NAMED_WAY_DEGREES) return 'same';
+  return gap >= 180 - NAMED_WAY_DEGREES ? 'opposite' : undefined;
 }
 
 /** Is a named carriageway direction the opposite of the way the route goes here? */

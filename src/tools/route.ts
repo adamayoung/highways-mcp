@@ -15,6 +15,7 @@ import {
   attributions,
   closuresChecked,
   describeItem,
+  durationText,
   happensDuring,
   itemView,
   LIVE_WINDOW_MS,
@@ -28,8 +29,10 @@ import {
   summariseItems,
   type PlaceArgs,
   type ResolvedPlace,
+  TIME_FORMAT,
   timeInput,
 } from './shared.js';
+import { sameMessageOnce } from '../traffic/signs.js';
 import type { ToolModule } from './types.js';
 
 /** Route points kept for corridor tests. */
@@ -51,8 +54,10 @@ const journeyFields = {
   to: placeInput.describe('Destination: postcode, town or lat/lon.'),
   arriveBy: timeInput
     .optional()
-    .describe('Arrive by this time: the answer gives a leave-by time. Use this OR departAt.'),
-  departAt: timeInput.optional().describe('Leave at this time (default now).'),
+    .describe(
+      `Arrive by this time: the answer gives a leave-by time. Use this OR departAt. ${TIME_FORMAT}.`,
+    ),
+  departAt: timeInput.optional().describe(`Leave at this time (default now). ${TIME_FORMAT}.`),
   bufferMinutes: z
     .number()
     .int()
@@ -93,13 +98,13 @@ async function planJourney(context: ToolContext, args: JourneyArgs): Promise<Jou
   if (arriveAt !== undefined && arriveAt <= now) {
     throw new ToolInputError(
       'invalid',
-      'arriveBy is in the past. Send a later time, or leave it out to travel now.',
+      'arriveBy is in the past. A time without a date means today: send the date too for another day (2026-12-11T09:30), or leave it out to travel now.',
     );
   }
   if (departAt !== undefined && departAt < now - PAST_GRACE_MS) {
     throw new ToolInputError(
       'invalid',
-      'departAt is in the past. Send a later time, or leave it out to travel now.',
+      'departAt is in the past. A time without a date means today: send the date too for another day (2026-12-11T09:30), or leave it out to travel now.',
     );
   }
   // TomTom wants a departure in the future; "a few minutes ago" means now.
@@ -222,7 +227,7 @@ function travelView(
 function travelSentence(travel: ReturnType<typeof travelView>): string {
   const slower =
     travel.trafficDelayMinutes > 0 ? ` (${travel.trafficDelayMinutes} min of traffic delay)` : '';
-  const head = `${travel.durationMinutes} min, ${travel.distanceMiles} miles${slower}.`;
+  const head = `${durationText(travel.durationMinutes)}, ${travel.distanceMiles} miles${slower}.`;
   if ('leaveBy' in travel && travel.leaveBy !== undefined && travel.arriveBy !== undefined) {
     if (travel.arriveAroundIfLeavingNow !== undefined) {
       const late = travel.arriveAroundIfLeavingNow > travel.arriveBy;
@@ -274,9 +279,10 @@ function nothingText(checked: {
       : 'Incidents on the route could not be checked.';
 }
 
-function signView(context: ToolContext, sign: Sign) {
+function signView(context: ToolContext, { item: sign, count }: { item: Sign; count: number }) {
   return {
     sign: sign.id,
+    ...(count > 1 ? { signsShowingThis: count } : {}),
     ...(sign.road === undefined ? {} : { road: sign.road }),
     ...(sign.direction === undefined ? {} : { direction: sign.direction }),
     text: sign.text,
@@ -373,6 +379,10 @@ export const routeTools: ToolModule = {
             heldSigns !== undefined && now - heldSigns.asOf > staleAfterMs('signs');
           if (signsStale)
             notes.push('The motorway signs feed has stopped updating, so signs are left out.');
+          // No signs held at all (just restarted, or the feed is failing): an empty list would
+          // read as "no signs lit".
+          if (liveTrip && lineKnown && context.nh.configured && heldSigns === undefined)
+            notes.push('Motorway signs could not be loaded, so signs are left out.');
           const signSnapshot = signsStale ? undefined : heldSigns;
           if (
             signSnapshot?.box !== undefined &&
@@ -382,14 +392,16 @@ export const routeTools: ToolModule = {
               'This server only holds motorway signs for one area, and part of this route is outside it, so signs there are missing.',
             );
           }
-          const signs = (signSnapshot?.data ?? [])
-            .filter(
-              (s) =>
-                distanceToLineMiles(s.point, line) <= SIGN_MILES &&
-                !oppositeDirection(s.direction, line, s.point),
-            )
-            .sort((a, b) => (b.setAt ?? 0) - (a.setAt ?? 0))
-            .slice(0, MAX_SIGNS);
+          const signs = sameMessageOnce(
+            (signSnapshot?.data ?? [])
+              .filter(
+                (s) =>
+                  distanceToLineMiles(s.point, line) <= SIGN_MILES &&
+                  !oppositeDirection(s.direction, line, s.point),
+              )
+              .sort((a, b) => (b.setAt ?? 0) - (a.setAt ?? 0)),
+            (s) => s,
+          ).slice(0, MAX_SIGNS);
 
           const summary = [
             travelSentence(journey.travel),

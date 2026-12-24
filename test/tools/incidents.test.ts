@@ -52,6 +52,10 @@ describe('get_incidents', () => {
     const t = await connect({ home: null });
     const { text } = await t.call('get_incidents', {});
     expect(text).toMatch(/no home location. Pass the user's location/);
+    // A road alone: say why that isn't enough and what takes one.
+    const road = await t.call('get_incidents', { road: 'A1' });
+    expect(road.isError).toBe(true);
+    expect(road.text).toMatch(/town or postcode on the A1.*get_planned_closures and get_signs/);
     expect(t.tomtom.calls).toHaveLength(0);
     // With a place it works as usual.
     expect((await t.call('get_incidents', { postcode: 'TT1 1AA' })).isError).toBe(false);

@@ -13,6 +13,7 @@ import {
   resolvePlace,
   roadInput,
 } from './shared.js';
+import { sameMessageOnce } from '../traffic/signs.js';
 import type { ToolModule } from './types.js';
 
 const MAX_SIGNS = 30;
@@ -28,7 +29,8 @@ export const signTools: ToolModule = {
         title: 'Motorway signs',
         description:
           'What the National Highways electronic signs (gantries and roadside message signs) say ' +
-          'right now: "what do the A1 signs say?". Newest messages first. Give a road, a place, or ' +
+          'right now: "what do the A1 signs say?". Newest messages first, each message once ' +
+          '(signsShowingThis counts the signs with it). Give a road, a place, or ' +
           "both (with neither, the server's home location if it has one). No TomTom requests.",
         inputSchema: z.object({
           road: roadInput.optional(),
@@ -97,6 +99,8 @@ export const signTools: ToolModule = {
               (b.sign.setAt ?? 0) - (a.sign.setAt ?? 0) || a.sign.id.localeCompare(b.sign.id),
           );
 
+          const messages = sameMessageOnce(signs, (s) => s.sign);
+
           const stale = context.now() - snapshot.asOf > staleAfterMs('signs');
 
           return jsonResult(
@@ -104,8 +108,9 @@ export const signTools: ToolModule = {
               ...(place === undefined
                 ? {}
                 : { location: placeView(place), radiusMiles: args.radiusMiles }),
-              signs: signs.slice(0, MAX_SIGNS).map(({ sign, distance }) => ({
+              signs: messages.slice(0, MAX_SIGNS).map(({ item: { sign, distance }, count }) => ({
                 sign: sign.id,
+                ...(count > 1 ? { signsShowingThis: count } : {}),
                 ...(sign.road === undefined ? {} : { road: sign.road }),
                 ...(sign.direction === undefined ? {} : { direction: sign.direction }),
                 text: sign.text,
@@ -116,7 +121,7 @@ export const signTools: ToolModule = {
                   ? {}
                   : { distanceMiles: Math.round(distance * 10) / 10 }),
               })),
-              ...(signs.length > MAX_SIGNS ? { more: signs.length - MAX_SIGNS } : {}),
+              ...(messages.length > MAX_SIGNS ? { more: messages.length - MAX_SIGNS } : {}),
               note: partial
                 ? `${NOTE} This server only holds signs for one area, so signs outside it are missing.`
                 : NOTE,

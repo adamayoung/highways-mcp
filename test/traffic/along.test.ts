@@ -279,3 +279,45 @@ describe('dedupeItems', () => {
     expect(out).toHaveLength(4);
   });
 });
+
+describe('alongRoute on a road running diagonally', () => {
+  // A "northbound" carriageway running north-east (like the M5 through Devon), about 14 miles.
+  const northEast: Point[] = Array.from({ length: 21 }, (_, i) => ({
+    lat: 50.6 + i * 0.007,
+    lon: -3.6 + i * 0.012,
+  }));
+  const southWest = [...northEast].reverse();
+  const closure = (direction: TrafficItem['direction']) =>
+    item({
+      id: 'nh:diagonal',
+      sources: ['National Highways'],
+      kind: 'closure',
+      direction,
+      points: [northEast[8] as Point, northEast[12] as Point],
+    });
+
+  it('drops a northbound closure for a drive south-west down the other carriageway', () => {
+    // The route's heading here is about 228 degrees: "westbound" by quarters, but plainly not north.
+    expect(alongRoute(closure('northbound'), southWest)).toBe(false);
+    expect(alongRoute(closure('northbound'), northEast)).toBe(true);
+    expect(alongRoute(closure('southbound'), southWest)).toBe(true);
+    expect(alongRoute(closure('southbound'), northEast)).toBe(false);
+  });
+
+  it('keeps works on both carriageways whichever way the drive goes', () => {
+    expect(alongRoute(closure('both'), southWest)).toBe(true);
+    expect(alongRoute(closure('both'), northEast)).toBe(true);
+  });
+
+  it('does not judge a road running across its name', () => {
+    // An "eastbound" road running a little west of north: the name settles nothing.
+    const north: Point[] = Array.from({ length: 11 }, (_, i) => ({ lat: 52 + i * 0.01, lon: -1 }));
+    const works = item({
+      sources: ['National Highways'],
+      direction: 'eastbound',
+      points: [north[3] as Point, north[6] as Point],
+    });
+    expect(alongRoute(works, north)).toBe(true);
+    expect(alongRoute(works, [...north].reverse())).toBe(true);
+  });
+});
