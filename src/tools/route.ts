@@ -32,7 +32,7 @@ import {
   TIME_FORMAT,
   timeInput,
 } from './shared.js';
-import { sameMessageOnce } from '../traffic/signs.js';
+import { bySignUse, sameMessageOnce, signKind } from '../traffic/signs.js';
 import type { ToolModule } from './types.js';
 
 /** Route points kept for corridor tests. */
@@ -286,6 +286,7 @@ function signView(context: ToolContext, { item: sign, count }: { item: Sign; cou
     ...(sign.road === undefined ? {} : { road: sign.road }),
     ...(sign.direction === undefined ? {} : { direction: sign.direction }),
     text: sign.text,
+    about: signKind(sign.text),
     ...(sign.setAt === undefined
       ? {}
       : { setAt: londonIso(sign.setAt), ageMinutes: minutesAgo(context, sign.setAt) }),
@@ -399,7 +400,7 @@ export const routeTools: ToolModule = {
                   distanceToLineMiles(s.point, line) <= SIGN_MILES &&
                   !oppositeDirection(s.direction, line, s.point),
               )
-              .sort((a, b) => (b.setAt ?? 0) - (a.setAt ?? 0)),
+              .sort(bySignUse),
             (s) => s,
           ).slice(0, MAX_SIGNS);
 

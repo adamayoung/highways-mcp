@@ -263,7 +263,7 @@ const SIZES = ['city', 'town', 'suburban area', 'village', 'hamlet'];
  * The place meant by a name and any areas after it ("York", "York, North Yorkshire"), chosen as
  * fuel-mcp does. postcodes.io doesn't put the best known first (a hamlet called York comes
  * before the city), so prefer places with that name, or a city
- * whose name starts with it, then the bigger settlement. If the areas given fit none of several
+ * whose name starts with it, then the bigger settlement, then one its district is named after. If the areas given fit none of several
  * places, ask rather than guess.
  */
 function choosePlace(
@@ -279,9 +279,16 @@ function choosePlace(
   const isNamed = (p: PlaceRecord) =>
     [p.name_1, p.name_2].some((n) => n != null && words(n) === wanted) ||
     (size(p) === 0 && words(p.name_1).startsWith(`${wanted} `));
+  // Two towns of one name: the open data has no populations, but the better-known one usually
+  // gives its name to its district or county (Ashford in the borough of Ashford, Kent, not the
+  // one in Spelthorne, Surrey).
+  const namesItsArea = (p: PlaceRecord) =>
+    [p.district_borough, p.county_unitary].some(
+      (area) => area != null && hasWords(words(area), words(p.name_1)),
+    );
   const located = results
     .filter((p) => p.latitude != null && p.longitude != null)
-    .sort((a, b) => size(a) - size(b));
+    .sort((a, b) => size(a) - size(b) || Number(namesItsArea(b)) - Number(namesItsArea(a)));
   const named = located.filter(isNamed);
   const others = located.filter((p) => !isNamed(p));
 

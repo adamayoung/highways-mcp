@@ -89,6 +89,19 @@ describe('Postcodes.lookup', () => {
     expect(await label(exact, 'Testford (South Testing)')).toBe('Testford, Testshire');
   });
 
+  it('prefers, of two towns, the one its district is named after', async () => {
+    const towns = [
+      sized('Testham', 'Town', 'Southshire', { district_borough: 'Otherthorne' }),
+      sized('Testham', 'Town', 'Eastshire', { district_borough: 'Testham' }),
+    ];
+    expect(await label(towns, 'Testham')).toBe('Testham, Eastshire');
+    expect(await label([...towns].reverse(), 'Testham')).toBe('Testham, Eastshire');
+    // The county still decides when it is given, and size still comes first.
+    expect(await label(towns, 'Testham, Southshire')).toBe('Testham, Southshire');
+    const city = sized('Testham', 'City', 'Northshire');
+    expect(await label([...towns, city], 'Testham')).toBe('Testham, Northshire');
+  });
+
   it('prefers a city starting with the name, and an exact name to any other match', async () => {
     expect(await label(testfords, 'Testford')).toBe('Testford Bridge, Bridgeshire');
     const partial = sized('New Testby', 'City', 'Testshire');

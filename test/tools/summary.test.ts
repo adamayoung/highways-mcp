@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeItem, durationText, summariseItems } from '../../src/tools/shared.js';
-import { sameMessageOnce } from '../../src/traffic/signs.js';
+import { bySignUse, sameMessageOnce, signKind } from '../../src/traffic/signs.js';
 import type { Sign, TrafficItem } from '../../src/traffic/types.js';
 
 const item = (o: Partial<TrafficItem>): TrafficItem => ({
@@ -90,5 +90,42 @@ describe('wording', () => {
       ['c', 1],
       ['d', 1],
     ]);
+  });
+});
+
+describe('sign messages', () => {
+  // Wording as seen live on 2026-12-24.
+  it.each([
+    ['M5 J20-J22 / Clevedon / 15 mins delay', 'traffic'],
+    ['QUEUE / CAUTION', 'traffic'],
+    ['M5 J30 - J31 / 36 HOUR CLOSURE / FROM 8PM 24 DEC', 'traffic'],
+    ['TWICKENHAM RUGBY / MON 28 DECEMBER / A316 EXPECT DELAYS', 'traffic'],
+    ['M48 BRIDGE / WEIGHT LIMIT / HGVS USE M4 WEST', 'traffic'],
+    ['SALT / SPREADING', 'traffic'],
+    ['FOG / SLOW DOWN', 'traffic'],
+    ['TO J14 / 10 MINS', 'journey_time'],
+    ['J26 6 mins / J27 10 mins / J29 23 mins', 'journey_time'],
+    ['TO M6 VIA M69 / 7 MILES / 7 MINS', 'journey_time'],
+    ["DON'T DRINK / AND DRIVE", 'other'],
+    ['DRUG DRIVING / COSTS LIVES', 'other'],
+    ['(symbol only)', 'other'],
+  ])('reads "%s" as %s', (text, kind) => {
+    expect(signKind(text)).toBe(kind);
+  });
+
+  it('puts traffic messages first, then journey times, then the rest, newest first', () => {
+    const sign = (id: string, text: string, setAt: number): Sign => ({
+      id,
+      text,
+      setAt,
+      point: { lat: 51.4, lon: -2.7 },
+    });
+    const sorted = [
+      sign('campaign', "DON'T DRINK / AND DRIVE", 50),
+      sign('time', 'TO J14 / 10 MINS', 40),
+      sign('old-queue', 'QUEUE / CAUTION', 10),
+      sign('new-queue', 'QUEUE / AFTER JCT', 30),
+    ].sort(bySignUse);
+    expect(sorted.map((s) => s.id)).toEqual(['new-queue', 'old-queue', 'time', 'campaign']);
   });
 });

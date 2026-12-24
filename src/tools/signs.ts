@@ -13,7 +13,7 @@ import {
   resolvePlace,
   roadInput,
 } from './shared.js';
-import { sameMessageOnce } from '../traffic/signs.js';
+import { bySignUse, sameMessageOnce, signKind } from '../traffic/signs.js';
 import type { ToolModule } from './types.js';
 
 const MAX_SIGNS = 30;
@@ -29,7 +29,8 @@ export const signTools: ToolModule = {
         title: 'Motorway signs',
         description:
           'What the National Highways electronic signs (gantries and roadside message signs) say ' +
-          'right now: "what do the A1 signs say?". Newest messages first, each message once ' +
+          'right now: "what do the A1 signs say?". Queues, closures and warnings come first, then ' +
+          'journey times, then anything else (mostly safety campaigns), newest first; each message once ' +
           '(signsShowingThis counts the signs with it). Give a road, a place, or ' +
           "both (with neither, the server's home location if it has one). No TomTom requests.",
         inputSchema: z.object({
@@ -94,10 +95,7 @@ export const signTools: ToolModule = {
             (asked === undefined ||
               !inBox({ lat: asked.minLat, lon: asked.minLon }, held) ||
               !inBox({ lat: asked.maxLat, lon: asked.maxLon }, held));
-          signs.sort(
-            (a, b) =>
-              (b.sign.setAt ?? 0) - (a.sign.setAt ?? 0) || a.sign.id.localeCompare(b.sign.id),
-          );
+          signs.sort((a, b) => bySignUse(a.sign, b.sign));
 
           const messages = sameMessageOnce(signs, (s) => s.sign);
 
@@ -114,6 +112,7 @@ export const signTools: ToolModule = {
                 ...(sign.road === undefined ? {} : { road: sign.road }),
                 ...(sign.direction === undefined ? {} : { direction: sign.direction }),
                 text: sign.text,
+                about: signKind(sign.text),
                 ...(sign.setAt === undefined
                   ? {}
                   : { setAt: londonIso(sign.setAt), ageMinutes: minutesAgo(context, sign.setAt) }),
