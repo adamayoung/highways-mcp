@@ -138,3 +138,30 @@ export function keepLowerSpeedLimits<T extends TrafficItem>(
       ),
   );
 }
+
+/**
+ * National Highways publishes a scheme with a speed limit twice under one id: as roadworks (or a
+ * closure) in the closures feed and as a limit in the speed feed. List it once, as the works with
+ * the limit on them. Run `keepLowerSpeedLimits` first: it only sees limits listed on their own.
+ */
+export function joinSameRecord(items: readonly TrafficItem[]): TrafficItem[] {
+  const keyOf = (i: TrafficItem) => [i.id, i.road ?? '', i.direction ?? ''].join('|');
+  const byKey = new Map<string, TrafficItem>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const held = byKey.get(key);
+    if (held === undefined) {
+      byKey.set(key, item);
+      continue;
+    }
+    const [works, other] = held.kind === 'speed_limit' ? [item, held] : [held, item];
+    const speedLimitMph = works.speedLimitMph ?? other.speedLimitMph;
+    const compliance = works.compliance ?? other.compliance;
+    byKey.set(key, {
+      ...works,
+      ...(speedLimitMph === undefined ? {} : { speedLimitMph }),
+      ...(compliance === undefined ? {} : { compliance }),
+    });
+  }
+  return [...byKey.values()];
+}

@@ -154,6 +154,71 @@ describe('speed limits in get_planned_closures', () => {
   });
 });
 
+describe('works published with their own speed limit', () => {
+  // NH lists the scheme under one id in both the closures feed and the speed feed.
+  const scheme = (id: string, speedLimitMph: number, where: string, points = A47) => {
+    const works = nh({
+      id,
+      kind: 'roadworks',
+      severity: 'minor',
+      where,
+      points,
+      description: 'Works',
+    });
+    return {
+      works,
+      limit: { ...works, kind: 'speed_limit', speedLimitMph, compliance: 'mandatory' } as const,
+    };
+  };
+  const a = scheme('nh:a', 50, 'A47 at Testford');
+  // Further along, so neither limit covers the other.
+  const further = A47.map((p) => ({ ...p, lon: p.lon + 0.2 }));
+  const b = scheme('nh:b', 40, 'A47 at Testby', further);
+  const source = () =>
+    new StaticNhSource(
+      feeds({
+        closures_planned: [a.works, b.works],
+        speed_planned: [a.limit, b.limit],
+      }),
+    );
+
+  it('are listed once, with the limit, by get_planned_closures', async () => {
+    const t = await connect({ nh: source() });
+    const { data } = await t.call('get_planned_closures', { road: 'A47', when: 'now' });
+    const seen = (data.closures as { id: string; kind: string; speedLimitMph: number }[]).map(
+      (c) => [c.id, c.kind, c.speedLimitMph],
+    );
+    expect(seen.sort()).toEqual([
+      ['nh:a', 'roadworks', 50],
+      ['nh:b', 'roadworks', 40],
+    ]);
+    expect(data.summary).toContain('A47 at Testby: works, 40 mph limit');
+  });
+
+  it('are merged in get_incidents and route_check too', () => {
+    const merged = mergeItems([a.works, b.works, a.limit, b.limit], [], NOW);
+    expect(merged.map((i) => [i.id, i.kind, i.speedLimitMph, i.compliance])).toEqual([
+      ['nh:a', 'roadworks', 50, 'mandatory'],
+      ['nh:b', 'roadworks', 40, 'mandatory'],
+    ]);
+    // Whichever feed comes first.
+    expect(mergeItems([a.limit, a.works], [], NOW)[0]?.kind).toBe('roadworks');
+  });
+
+  it('keep the two carriageways of one record apart', () => {
+    const other = { ...a.works, direction: 'westbound' } as const;
+    expect(mergeItems([a.works, other], [], NOW)).toHaveLength(2);
+  });
+
+  it('are still found by get_incidents when only speed limits are asked for', async () => {
+    const t = await connect({
+      nh: new StaticNhSource(feeds({ closures_unplanned: [a.works], speed_unplanned: [a.limit] })),
+    });
+    const { data } = await t.call('get_incidents', { road: 'A47', categories: ['speed_limit'] });
+    expect(data.incidents.map((i: { id: string }) => i.id)).toEqual(['nh:a']);
+  });
+});
+
 describe('signs that stopped updating', () => {
   const stale = () => {
     const all = nhFeeds();

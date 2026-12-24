@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Postcodes, splitPlaceName } from '../src/location/postcodes.js';
+import { LocationError, Postcodes, splitPlaceName } from '../src/location/postcodes.js';
 import { createLogger } from '../src/util/logger.js';
 
 describe('splitPlaceName', () => {
@@ -62,6 +62,60 @@ describe('Postcodes.lookup', () => {
     ['Testport', 'Testport, Isle of Test'],
   ])('picks the place that fits "%s" best', async (query, label) => {
     expect((await answering(testports).postcodes.lookup(query)).label).toBe(label);
+  });
+
+  const sized = (name_1: string, local_type: string, county: string, more = {}) => ({
+    ...place(county),
+    name_1,
+    local_type,
+    ...more,
+  });
+  const label = async (result: unknown, query: string) =>
+    (await answering({ result }).postcodes.lookup(query)).label;
+
+  // Smallest first: postcodes.io doesn't put the best-known place at the top.
+  const testfords = [
+    sized('Testford', 'Hamlet', 'Northtestshire'),
+    sized('Testford Bridge', 'City', 'Bridgeshire'),
+    sized('Testford', 'Village', 'Westtestshire'),
+    sized('Testford', 'Town', 'Testshire', { district_borough: 'South Testing' }),
+  ];
+
+  it('prefers the town to a hamlet of the same name listed first', async () => {
+    const exact = testfords.filter((p) => p.name_1 === 'Testford');
+    expect(await label(exact, 'Testford')).toBe('Testford, Testshire');
+    expect(await label(exact, 'testford, UK')).toBe('Testford, Testshire');
+    expect(await label(exact, 'Testford, Northtestshire')).toBe('Testford, Northtestshire');
+    expect(await label(exact, 'Testford (South Testing)')).toBe('Testford, Testshire');
+  });
+
+  it('prefers a city starting with the name, and an exact name to any other match', async () => {
+    expect(await label(testfords, 'Testford')).toBe('Testford Bridge, Bridgeshire');
+    const partial = sized('New Testby', 'City', 'Testshire');
+    expect(await label([partial, sized('Testby', 'Hamlet', 'Testshire')], 'Testby')).toBe(
+      'Testby, Testshire',
+    );
+  });
+
+  it('asks postcodes.io for every match, not just the first few', async () => {
+    const { postcodes, calls } = answering({ result: testfords });
+    await postcodes.lookup('Testford');
+    expect(calls[0]?.searchParams.get('limit')).toBe('100');
+  });
+
+  it('lists the choices when the area fits none of several places', async () => {
+    for (const query of ['Testford, Elsewhere', 'Testford, Elsewhere, England']) {
+      const error: unknown = await label(testfords, query).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(LocationError);
+      expect(error).toMatchObject({ kind: 'not_found' });
+      expect((error as LocationError).message).toContain('Testford, Testshire');
+    }
+  });
+
+  it('uses the only place of that name when the area is a historic county', async () => {
+    expect(await label([sized('Testing', 'Town', 'Testing')], 'Testing, Oldshire')).toBe(
+      'Testing, Testing',
+    );
   });
 
   it('takes a curly apostrophe and asks with a straight one', async () => {

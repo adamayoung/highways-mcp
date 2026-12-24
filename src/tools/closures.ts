@@ -8,7 +8,7 @@ import {
   londonClock,
   londonParts,
 } from '../geo/time.js';
-import { keepLowerSpeedLimits } from '../traffic/dedupe.js';
+import { joinSameRecord, keepLowerSpeedLimits } from '../traffic/dedupe.js';
 import { byImpact } from '../traffic/impact.js';
 import { directionMatches, roadMatches } from '../traffic/roads.js';
 import type { TrafficItem } from '../traffic/types.js';
@@ -156,9 +156,11 @@ export const closureTools: ToolModule = {
           const { start, end } = windowFor(args.when, now);
 
           // NH says drivers get the lower of two limits on one stretch, so list only that.
-          let items = keepLowerSpeedLimits(
-            nh.items.filter((i) => happensDuring(i, start, end, now)),
-            { start, end, liveUntil: now + LIVE_WINDOW_MS },
+          let items = joinSameRecord(
+            keepLowerSpeedLimits(
+              nh.items.filter((i) => happensDuring(i, start, end, now)),
+              { start, end, liveUntil: now + LIVE_WINDOW_MS },
+            ),
           );
           if (args.road !== undefined)
             items = items.filter((i) => roadMatches(i.road, args.road as string));

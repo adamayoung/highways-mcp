@@ -109,7 +109,11 @@ export const incidentTools: ToolModule = {
             items = items.filter((i) => roadMatches(i.road, args.road as string));
           if (args.categories !== undefined) {
             const wanted = new Set<string>(args.categories);
-            items = items.filter((i) => wanted.has(i.kind));
+            // Works can carry a speed limit of their own.
+            items = items.filter(
+              (i) =>
+                wanted.has(i.kind) || (wanted.has('speed_limit') && i.speedLimitMph !== undefined),
+            );
           }
           items.sort((a, b) => byImpact(a, b) || distanceTo(a, place) - distanceTo(b, place));
 

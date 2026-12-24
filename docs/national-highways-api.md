@@ -99,6 +99,8 @@ fixture test per feed.
 - Unplanned NH records were about 20 minutes old at best, so TomTom is fresher for new
   incidents.
 - Where planned and unplanned speed limits overlap, NH say show the lower.
+- A scheme with a speed limit is in both feeds under the same id (seen live 2026-12-24): as works in
+  Closures and as a limit in Speed Managed Areas. We list it once (`joinSameRecord`).
 - A cleared sign has no message; DVMS leaves out some instructional messages by design.
 - Text lines can hold pictogram codes like `[hca1]` (seen live). Their meanings aren't
   published, so `signText` strips them; a sign showing only a code reads `(symbol only)`.
