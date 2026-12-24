@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { londonIso } from '../geo/time.js';
 import { FEEDS, feedStatusView } from '../nh/store.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
@@ -15,7 +16,7 @@ export const statusTools: ToolModule = {
           'How fresh the data is: when each National Highways feed last loaded and whether it ' +
           "failed, and how much of today's TomTom allowance this server has used. Use it when " +
           'answers look wrong, out of date or TomTom data is missing. Calls nothing upstream.',
-        inputSchema: {},
+        inputSchema: z.object({}),
         annotations: READ_ONLY,
       },
       () =>

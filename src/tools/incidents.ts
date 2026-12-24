@@ -42,7 +42,7 @@ export const incidentTools: ToolModule = {
           '(motorways and major A roads), merged when they report the same thing, biggest ' +
           'impact first (delay, then what it is, then the kind of road). For a journey use route_check instead; for closures later this week use ' +
           'get_planned_closures. Costs 1 TomTom incidents request.',
-        inputSchema: {
+        inputSchema: z.object({
           ...placeFields,
           radiusMiles: z
             .number()
@@ -60,7 +60,7 @@ export const incidentTools: ToolModule = {
             .boolean()
             .default(false)
             .describe('Also include works and closures starting in the future.'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>

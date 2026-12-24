@@ -30,7 +30,7 @@ export const signTools: ToolModule = {
           'What the National Highways electronic signs (gantries and roadside message signs) say ' +
           'right now: "what do the A1 signs say?". Newest messages first. Give a road, a place, or ' +
           "both (with neither, the server's home location if it has one). No TomTom requests.",
-        inputSchema: {
+        inputSchema: z.object({
           road: roadInput.optional(),
           direction: directionInput.optional(),
           ...placeFields,
@@ -40,7 +40,7 @@ export const signTools: ToolModule = {
             .max(40)
             .default(20)
             .describe('Search radius (default 20).'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>

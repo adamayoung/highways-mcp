@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config.js';
@@ -196,6 +197,7 @@ describe('OAuth sign-in with the passphrase', () => {
     expect(res.status).toBe(302);
     const location = new URL(res.headers.location as string);
     expect(location.searchParams.get('error')).toBe('invalid_request');
+    expect(location.searchParams.get('iss')).toBe(`${BASE}/`);
     expect(location.searchParams.get('state')).toBe(state);
   });
 
@@ -272,6 +274,19 @@ describe('Other OAuth clients (ChatGPT, Muse)', () => {
     expect(s.lines.some((l) => l.includes('oauth register rejected') && l.includes(MUSE))).toBe(
       true,
     );
+  });
+
+  it('registers a client that compresses its request', async () => {
+    const s = setup();
+    const send = (encoding: string, body: Buffer) =>
+      request(s.app)
+        .post('/register')
+        .set({ 'Content-Type': 'application/json', 'Content-Encoding': encoding })
+        .serialize((b: unknown) => b as string)
+        .send(body);
+    const body = gzipSync(JSON.stringify({ redirect_uris: [CLAUDE], client_name: 'Claude' }));
+    expect((await send('gzip', body)).status).toBe(201);
+    expect((await send('nonsense', body)).status).toBe(415);
   });
 
   it('registers an extra callback once it is in OAUTH_REDIRECT_URIS, exactly', async () => {
