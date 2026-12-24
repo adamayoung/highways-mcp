@@ -9,7 +9,8 @@ description: Add or change an MCP tool in highways-mcp the way the existing ones
    `ToolModule` and add it to `defaultToolModules` in `src/tools/index.ts` in README order. Update
    the tool list in `test/oauth/flow.test.ts`.
 2. Register with `server.registerTool(name, { title, description, inputSchema, annotations:
-READ_ONLY }, (args) => runTool(context, name, async () => ...))`.
+READ_ONLY }, (args) => runTool(context, name, async () => ...))`. `inputSchema` is a
+   `z.object({ ... })`, also when it takes nothing.
    - The description names the questions it answers in the user's words, points to sibling
      tools for nearby questions, and states its TomTom cost ("Costs 1 TomTom incidents request"
      or "No TomTom requests").

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { hostHeaderValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { hostHeaderValidation } from '@modelcontextprotocol/express';
 import express, {
   type ErrorRequestHandler,
   type Express,
@@ -12,7 +11,7 @@ import { type AuthLocals, mcpAuth, sendJsonRpcError } from '../auth/middleware.j
 import { FailedAuthLimiter } from '../auth/rateLimiter.js';
 import type { Config } from '../config.js';
 import type { ToolContext } from '../mcp/context.js';
-import { createMcpServer } from '../mcp/server.js';
+import { serveMcp } from './mcp.js';
 import { createOAuthServer } from '../oauth/router.js';
 import { Passphrase } from '../auth/passphrase.js';
 import { boxAround } from '../geo/geo.js';
@@ -148,6 +147,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
   });
   app.use(oauth.router);
 
+  const serve = serveMcp({ logger, toolModules, callLimiter });
   const mcp = express.Router();
   if (config.allowedHosts.length > 0) {
     mcp.use(hostHeaderValidation([...config.allowedHosts]));
@@ -178,20 +178,8 @@ export function createApp(config: Config, deps: AppDependencies): Express {
         client,
       };
 
-      // Stateless: a fresh server + transport per request, so tokens never outlive it.
-      const server = createMcpServer(context, toolModules, { limiter: callLimiter });
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      });
-      res.on('close', () => {
-        void transport.close();
-        void server.close();
-      });
-
       try {
-        await server.connect(transport);
-        await transport.handleRequest(req, res, req.body);
+        await serve(req, res, context);
       } catch (error) {
         requestLogger.error('mcp request failed', { error });
         if (!res.headersSent) sendJsonRpcError(res, 500, -32603, 'Internal server error');
@@ -199,7 +187,8 @@ export function createApp(config: Config, deps: AppDependencies): Express {
     },
   );
   mcp.all('/', (_req, res) => {
-    // Stateless server: no standalone SSE stream (GET) and no sessions to end (DELETE).
+    // Stateless server: no standalone SSE stream (GET) and no sessions to end (DELETE). The
+    // 2026-07-28 protocol only uses POST.
     res.setHeader('Allow', 'POST');
     sendJsonRpcError(res, 405, -32000, 'Method not allowed');
   });

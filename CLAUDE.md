@@ -3,7 +3,8 @@
 Read-only MCP server for England traffic, served over the MCP Streamable HTTP transport.
 TomTom (Incident Details v5, Calculate Route v1, Copyrights v2) is called on demand; National
 Highways (Closures v2, DVMS, Speed Managed Areas) is polled and held in memory. TypeScript, ESM,
-Node >= 22, `@modelcontextprotocol/sdk`, Express 5, zod 4, vitest. A copy of
+Node >= 22, the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`, `node`, `express`),
+Express 5, zod 4, vitest. A copy of
 `adamayoung/fuel-mcp` (auth, OAuth, audit, infra) without its collector or storage.
 `README.md` has the user docs, `docs/deploy.md` the Azure setup, `docs/tomtom-api.md` and
 `docs/national-highways-api.md` the upstream facts and quirks. The design doc is linked from
@@ -72,6 +73,9 @@ src/traffic/  types.ts (TrafficItem, Sign), roads.ts (road numbers, directions),
 src/geo/      geo.ts (distances, boxes, bearings), time.ts (UK time)
 src/tools/    route.ts (route_check, get_travel_time), incidents.ts, closures.ts, signs.ts,
               status.ts, shared.ts (places, item views, attribution), result.ts (errors)
+src/mcp/      server.ts (McpServer per request, limits + audit around every tool), sdkLog.ts (SDK
+              diagnostics without client text)
+src/http/     app.ts (Express app, health), mcp.ts (/mcp in both protocol generations)
 src/auth, oauth  passphrase sign-in on the stateless OAuth server (same as fuel-mcp)
 infra/        main.bicep, setup.sh, custom-domain.sh
 .claude/skills/  add-tool, capture-upstream-sample
@@ -84,6 +88,14 @@ infra/        main.bicep, setup.sh, custom-domain.sh
 - Everything else is in `rg-highways-mcp`, created by `infra/setup.sh`. Deploy only ships code.
 - Domain `highways.adam-young.co.uk`: Cloudflare CNAME, DNS only (grey cloud), plus the
   `asuid.highways` TXT; App Service managed certificate (`infra/custom-domain.sh`).
+
+## MCP protocol versions
+
+`/mcp` serves 2026-07-28 (`createMcpHandler`) and the older `initialize` clients (a stateless
+transport with JSON answers) from the same tools; `test/http/mcp.test.ts` runs both. Log SDK errors
+only through `logSdkError`: their messages quote the client's request, which can hold places.
+The OAuth server uses `@modelcontextprotocol/server-legacy/auth`, a frozen copy of the v1 router
+that the SDK plans to drop in v3.
 
 ## Not built yet
 

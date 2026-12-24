@@ -196,6 +196,7 @@ describe('OAuth sign-in with the passphrase', () => {
     expect(res.status).toBe(302);
     const location = new URL(res.headers.location as string);
     expect(location.searchParams.get('error')).toBe('invalid_request');
+    expect(location.searchParams.get('iss')).toBe(`${BASE}/`);
     expect(location.searchParams.get('state')).toBe(state);
   });
 

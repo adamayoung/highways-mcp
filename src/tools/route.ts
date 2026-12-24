@@ -301,7 +301,7 @@ export const routeTools: ToolModule = {
           'hours away only planned closures are checked: what is happening now will have changed. ' +
           'Use one call per journey; get_travel_time is the cheaper choice when only the time ' +
           'matters. Costs 1 TomTom route and, for a trip within two hours, 1 incidents request.',
-        inputSchema: journeyFields,
+        inputSchema: z.object(journeyFields),
         annotations: READ_ONLY,
       },
       (args) =>
@@ -448,7 +448,7 @@ export const routeTools: ToolModule = {
           'Just the driving time with traffic: "how long to Peterborough right now?", "when ' +
           'should I leave to get to Leicester for 2pm?". With arriveBy it gives a leave-by time. ' +
           'For what is on the road as well, use route_check. Costs 1 TomTom route request.',
-        inputSchema: journeyFields,
+        inputSchema: z.object(journeyFields),
         annotations: READ_ONLY,
       },
       (args) =>

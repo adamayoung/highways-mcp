@@ -122,7 +122,7 @@ export const closureTools: ToolModule = {
           'starts within two hours. With a road and no place it searches that whole road; otherwise around the ' +
           "place (the server home location, or pass the user's). National Highways roads only: local roads are in get_incidents. " +
           'No TomTom requests.',
-        inputSchema: {
+        inputSchema: z.object({
           road: roadInput.optional(),
           direction: directionInput.optional(),
           when: z
@@ -136,7 +136,7 @@ export const closureTools: ToolModule = {
             .max(60)
             .default(25)
             .describe('Search radius (default 25).'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>

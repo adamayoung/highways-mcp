@@ -1,10 +1,11 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { annotationOf, auditToolCall } from '../audit/audit.js';
 import { callRefusalMessage, type ToolCallLimiter } from '../auth/callLimiter.js';
 import { errorResult } from '../tools/result.js';
 import { defaultToolModules, type ToolModule } from '../tools/index.js';
 import { SERVER_NAME, SERVER_VERSION } from '../version.js';
 import type { ToolContext } from './context.js';
+import { sdkLogger } from './sdkLog.js';
 
 const INTRO =
   'Live and planned traffic for England: TomTom for incidents and travel times on every road, ' +
@@ -42,7 +43,13 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: serverInstructions(context.defaults.homeLocation !== undefined) },
+    {
+      instructions: serverInstructions(context.defaults.homeLocation !== undefined),
+      // The tools never change while the server runs. Saying so also makes the SDK end a
+      // `subscriptions/listen` stream at once instead of holding it open for nothing.
+      capabilities: { tools: { listChanged: false } },
+      logger: sdkLogger(context.logger),
+    },
   );
   wrapToolCalls(server, context, options.limiter);
   for (const module of modules) {
