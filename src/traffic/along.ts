@@ -140,23 +140,38 @@ export function oppositeDirection(
  *   named direction (northbound, clockwise...) is checked against the route instead, over the
  *   stretch they share: elsewhere the route may have turned off and say nothing about it.
  *
- * An item drawn with several lines is on the route if any one of them is.
+ * An item drawn with several lines is on the route if any one of them is. But which carriageway
+ * an NH item is on is settled over all its lines together: a northbound closure comes with the
+ * slip roads that feed it, and a drive the other way that leaves by a slip beside one of them
+ * (the M5 southbound to the A30 at Exeter) is still not on the closed carriageway.
  */
 export function alongRoute(item: TrafficItem, route: readonly Point[]): boolean {
-  return linesOf(item).some((line) => lineAlongRoute(item, line, route));
+  const lines = linesOf(item).map((line) => lineAlongRoute(item, line, route));
+  const same = lines.reduce((sum, l) => sum + l.same, 0);
+  const opposite = lines.reduce((sum, l) => sum + l.opposite, 0);
+  if (item.sources.includes(NH_SOURCE) && opposite > same) return false;
+  return lines.some((l) => l.on);
 }
+
+/** One line against the route: is it along it, and for how many miles each way round? */
+interface LineFit {
+  on: boolean;
+  same: number;
+  opposite: number;
+}
+const OFF: LineFit = { on: false, same: 0, opposite: 0 };
 
 function lineAlongRoute(
   item: TrafficItem,
   pts: readonly Point[],
   route: readonly Point[],
-): boolean {
-  if (pts.length === 0 || route.length === 0) return false;
+): LineFit {
+  if (pts.length === 0 || route.length === 0) return OFF;
   // A cheap first cut: the item's own box must touch the route's. Not "a vertex inside the
   // route's box": a long closure drawn with two points has none near a short trip through it.
   const box = boxOf(route, 0.5);
   const own = boxOf(pts);
-  if (box !== undefined && own !== undefined && !boxesOverlap(own, box)) return false;
+  if (box !== undefined && own !== undefined && !boxesOverlap(own, box)) return OFF;
 
   const fromNh = item.sources.includes(NH_SOURCE);
   const eitherWay = fromNh || item.direction === 'both';
@@ -164,7 +179,7 @@ function lineAlongRoute(
   const atPoint = () =>
     distanceToLineMiles(mid, route) <= ON_ROUTE_MILES &&
     !(fromNh && oppositeDirection(item.direction, route, mid));
-  if (pts.length === 1) return atPoint();
+  if (pts.length === 1) return { ...OFF, on: atPoint() };
 
   let total = 0;
   let along = 0;
@@ -211,7 +226,10 @@ function lineAlongRoute(
       }
     }
   }
-  if (total === 0) return atPoint();
-  if (fromNh && opposite > same) return false;
-  return along >= 0.5 * total || along >= 0.5;
+  if (total === 0) return { ...OFF, on: atPoint() };
+  return {
+    on: !(fromNh && opposite > same) && (along >= 0.5 * total || along >= 0.5),
+    same,
+    opposite,
+  };
 }

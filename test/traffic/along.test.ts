@@ -347,3 +347,30 @@ describe('alongRoute where a carriageway runs nearly square to its name', () => 
     }
   });
 });
+
+describe('alongRoute for a closure drawn with its slip roads', () => {
+  // A drive south down a motorway that leaves by a slip heading north-west. The northbound
+  // closure is drawn as the main carriageway plus an entry slip lying beside that exit.
+  const main: Point[] = Array.from({ length: 11 }, (_, i) => ({ lat: 50.8 - i * 0.01, lon: -3.5 }));
+  const slip: Point[] = Array.from({ length: 6 }, (_, i) => ({
+    lat: 50.7 + i * 0.004,
+    lon: -3.5 - i * 0.006,
+  }));
+  const drive = [...main, ...slip.slice(1)];
+  const closure = item({
+    id: 'nh:slips',
+    sources: ['National Highways'],
+    kind: 'closure',
+    direction: 'northbound',
+    points: main.slice(4, 11),
+    lines: [main.slice(4, 11), slip.slice(0, 4)],
+  });
+
+  it('is not on a drive down the other carriageway that leaves beside a slip', () => {
+    expect(alongRoute(closure, drive)).toBe(false);
+  });
+
+  it('is on a drive up the slip and the carriageway', () => {
+    expect(alongRoute(closure, [...drive].reverse())).toBe(true);
+  });
+});
